@@ -24,7 +24,7 @@ Phases 1–2 implement a **Level 2 Flux Freeze**: suspending and restoring confi
 
 Phase 3 adds layered `switches.yaml` + `workflows/*.yaml` configuration, a Go action-handler registry (`flux.suspend`/`flux.resume`, `kubernetes.scale`, optional `kubernetes.suspend`), typed journal v2 originals, and a Flux dependency interlock that suspends reconciliation before scaling a dependent down.
 
-One-way switches (`one_way: true`) are buttons: they run their steps once, in declaration order, with no ON side. `talos.shutdown` uses `talosctl` to power off nodes sequentially.
+One-way switches (`one_way: true`) are buttons: they run their steps once, in declaration order, with no DEFAULT side. `talos.shutdown` uses `talosctl` to power off nodes sequentially.
 
 Operation history records per-step values in the CLI (`--details`) and the TUI (`Enter`, then `l` for raw journal records), and status isolates a failed probe to its own switch instead of failing the whole report.
 
@@ -38,7 +38,7 @@ Operation history records per-step values in the CLI (`--details`) and the TUI (
 - [Configuration](#configuration)
 - [Commands & Usage](#commands--usage)
   - [`killswitch status`](#killswitch-status)
-  - [`killswitch <switch-id> on|off`](#killswitch-switch-id-onoff)
+  - [`killswitch <switch-id> default|modified`](#killswitch-switch-id-defaultmodified)
   - [`killswitch suspend`](#killswitch-suspend)
   - [`killswitch restore`](#killswitch-restore)
   - [`killswitch history`](#killswitch-history)
@@ -141,22 +141,34 @@ switches:
     description: Suspend or resume Flux reconciliation
     icon: ⭐
     workflow: flux
+    aliases:
+      default: active
+      modified: suspended
 
   - id: navidrome
     name: Navidrome
     description: Scale the Navidrome music server to zero (auto-suspends Flux)
     workflow: navidrome
+    aliases:
+      default: on
+      modified: off
 
   - id: pullini
     name: Pullini
     description: Scale Pullini to zero (auto-suspends Flux)
     workflow: pullini
+    aliases:
+      default: on
+      modified: off
 
   - id: cloudflared
     name: Cloudflared
     description: Scale Cloudflared to zero and close the tunnel (auto-suspends Flux)
     icon: 🌐
     workflow: cloudflared
+    aliases:
+      default: on
+      modified: off
 
   - id: cluster-shutdown
     name: Cluster Shutdown
@@ -166,6 +178,8 @@ switches:
 ```
 
 `icon` is optional. It is rendered in a fixed-width slot in the TUI so names stay aligned; switches without an icon simply leave that slot blank.
+
+`aliases` is optional and TUI-only. It renames the two switch positions for display, so a switch whose default state is active can read `active`/`suspended` or `on`/`off`. Unset aliases fall back to `DEFAULT`/`MODIFIED`. DEFAULT is always rendered green and MODIFIED always orange, regardless of the alias wording.
 
 `workflows/navidrome.yaml`:
 
@@ -180,11 +194,11 @@ steps:
     action: kubernetes.scale
     target: {kind: Deployment, namespace: navidrome, name: navidrome}
     states:
-      off: {replicas: 0}
-      on: {restore: previous, default: 1}
+      modified: {replicas: 0}
+      default: {restore: previous, default: 1}
 ```
 
-`workflows/pullini.yaml` and `workflows/cloudflared.yaml` follow the same pattern. See `workflows/flux.yaml` for the full Flux example. Steps run in order for ON and in reverse order for OFF; one-way workflows run in declaration order.
+`workflows/pullini.yaml` and `workflows/cloudflared.yaml` follow the same pattern. See `workflows/flux.yaml` for the full Flux example. Steps run in order for DEFAULT and in reverse order for MODIFIED; one-way workflows run in declaration order. Legacy `states.on`/`states.off` keys are accepted with a deprecation warning and translated to `states.default`/`states.modified`.
 
 ```yaml
 # workflows/cluster-shutdown.yaml
@@ -197,7 +211,7 @@ steps:
   - {id: 03-233, action: talos.shutdown, target: {kind: Node, name: "192.168.2.233"}}
 ```
 
-A one-way switch has no ON side: it is a button that runs each step once and waits for the node to become unreachable before starting the next. `talos.shutdown` requires `talosctl` on `PATH` with a working `~/.talos/config`, and must be run from outside the nodes being shut down. Each step waits up to the workflow `timeout` (default `90s`; set `timeout: 10m` when nodes take several minutes to power off), and an individual step can override it. The CLI automatically extends its default operation timeout for one-way workflows to cover every step; if you pass `--timeout` explicitly it must cover the whole run. A probe failure renders that switch as `⚠ ERROR`/`UNKNOWN` instead of aborting the whole status report.
+A one-way switch has no DEFAULT side: it is a button that runs each step once and waits for the node to become unreachable before starting the next. `talos.shutdown` requires `talosctl` on `PATH` with a working `~/.talos/config`, and must be run from outside the nodes being shut down. Each step waits up to the workflow `timeout` (default `90s`; set `timeout: 10m` when nodes take several minutes to power off), and an individual step can override it. The CLI automatically extends its default operation timeout for one-way workflows to cover every step; if you pass `--timeout` explicitly it must cover the whole run. A probe failure renders that switch as `⚠ ERROR`/`UNKNOWN` instead of aborting the whole status report. Because one-way switches are actions rather than positions, `killswitch status` and its JSON output report `READY` (targets up), `DOWN` (already applied), or `PARTIAL` (mixed) instead of `DEFAULT`/`MODIFIED`.
 
 Supported actions:
 
@@ -235,7 +249,7 @@ Displays the live status of every switch and, for the Flux switch, the configure
 
 Output highlights:
 - `STATUS`: `ACTIVE` (reconciling), `SUSPENDED` (frozen), or `MISSING`
-- `ORIGINAL`: Recorded original state before the last suspend
+- `ORIGINAL`: Recorded original state before the last MODIFIED override
 - `GEN/OBS`: Resource generation vs observed generation (tagged with `(!)` if the controller is lagging)
 - `PHASE`: Active in-progress phase during an operation or recovery
 
@@ -243,23 +257,28 @@ A switch whose live probe fails is reported with `Error:`/`UNKNOWN` (or `⚠ ERR
 
 ---
 
-### `killswitch <switch-id> on|off`
+### `killswitch <switch-id> default|modified`
 
-Turns any configured switch ON or OFF. OFF captures originals and applies the non-default state; ON restores the captured originals (or the configured fixed/default state).
+Switches have two positions. **DEFAULT** is the baseline owned by git and applied by Flux; it may be active or inactive. **MODIFIED** is the override Kill Switch applies.
 
-```bash
-./killswitch navidrome off --dry-run
-./killswitch navidrome off --yes
-./killswitch navidrome on --yes
-```
-
-One-way switches are buttons: `off` runs them once in declaration order and `on` is refused.
+- `modified` captures the current value of every step, then applies the `states.modified` values.
+- `default` restores the captured pre-modification values (or the `states.default` fallback when nothing was captured).
 
 ```bash
-./killswitch cluster-shutdown off --yes
+./killswitch navidrome modified --dry-run
+./killswitch navidrome modified --yes
+./killswitch navidrome default --yes
 ```
 
-`killswitch suspend` and `killswitch restore` remain aliases for `flux off` and `flux on`.
+`on` and `off` remain aliases for `default` and `modified`.
+
+One-way switches are buttons: `modified` runs them once in declaration order and `default` is refused.
+
+```bash
+./killswitch cluster-shutdown modified --yes
+```
+
+`killswitch suspend` and `killswitch restore` remain aliases for `flux modified` and `flux default`.
 
 ### `killswitch suspend`
 
@@ -303,7 +322,7 @@ Restores all configured resources to their recorded original states.
 
 ### `killswitch history`
 
-Inspects past operations recorded in the write-ahead journal (`journal.jsonl`). Each row shows when the switch ran, its name, direction (`ON`, `OFF`, or `ONE-WAY`), result, completed/target steps, and duration.
+Inspects past operations recorded in the write-ahead journal (`journal.jsonl`). Each row shows when the switch ran, its name, direction (`DEFAULT`, `MODIFIED`, or `ONE-WAY`), result, completed/target steps, and duration.
 
 ```bash
 # Show last 10 operations
@@ -333,7 +352,7 @@ The main screen is a k9s-style table loaded from `switches.yaml`. The Flux recon
 
 Each panel title is a breadcrumb of your current location, e.g. `Flux Controls › Flux Reconciliation › Properties`, so you always know which level of the UI you are in.
 
-The `STATE` column is the live position of each switch (`● ON`, `○ OFF`, `◐ MIXED`, `⚠ DRIFT`, `✕ MISSING`, `? UNKNOWN`) derived from observing every step. One-way switches render as buttons (`▶ SHUTDOWN`, `○ DOWN`, `◐ PARTIAL`), and a failed probe renders `⚠ ERROR`. For the Flux switch, the `CLUSTER` column additionally shows the aggregate (`RESTORED`, `SUSPENDED`, `MIXED`, `DRIFT`, `MISSING`). The properties view lists workflow steps with their observed and original values, and shows a probe error banner when the switch cannot be observed.
+The `STATE` column is the live position of each switch (`● DEFAULT`, `○ MODIFIED`, `◐ MIXED`, `⚠ DRIFT`, `✕ MISSING`, `? UNKNOWN`) derived from observing every step. Configured aliases replace `DEFAULT`/`MODIFIED` in the TUI; DEFAULT is green and MODIFIED is orange. One-way switches render as buttons (`▶ SHUTDOWN`, `○ DOWN`, `◐ PARTIAL`), and a failed probe renders `⚠ ERROR`. For the Flux switch, the `CLUSTER` column additionally shows the aggregate (`RESTORED`, `SUSPENDED`, `MIXED`, `DRIFT`, `MISSING`). The properties view lists workflow steps with their observed and original values, and shows a probe error banner when the switch cannot be observed.
 
 **Keybindings:**
 - `↑` / `↓` (or `k` / `j`) — Select a switch (or scroll resources, the YAML view, operations in history, and history details)
@@ -386,11 +405,11 @@ Kill Switch follows strict exit code semantics for reliable automation:
 
 ### Workflow Ordering
 
-Workflow steps run in declaration order for ON and in reverse order for OFF. The example Flux workflow declares HelmReleases forward then Kustomizations forward, so OFF runs Kustomizations in reverse and then HelmReleases in reverse, and ON restores HelmReleases before Kustomizations. This prevents Kustomizations with `wait: true` from timing out on suspended Helm releases.
+Workflow steps run in declaration order for DEFAULT and in reverse order for MODIFIED. The example Flux workflow declares HelmReleases forward then Kustomizations forward, so MODIFIED runs Kustomizations in reverse and then HelmReleases in reverse, and DEFAULT restores HelmReleases before Kustomizations. This prevents Kustomizations with `wait: true` from timing out on suspended Helm releases.
 
-One-way workflows (`one_way: true`) ignore the ON direction entirely and always run in declaration order, waiting for each sequential shutdown to finish before starting the next. Set a workflow-level `timeout` (or a per-step `timeout`) when targets take longer than the 90s default to power off. They cannot declare `requires.flux`.
+One-way workflows (`one_way: true`) ignore the DEFAULT direction entirely and always run in declaration order, waiting for each sequential shutdown to finish before starting the next. Set a workflow-level `timeout` (or a per-step `timeout`) when targets take longer than the 90s default to power off. They cannot declare `requires.flux`.
 
-A workflow may declare `requires: {flux: suspended}` or `{flux: active}`. Turning a dependent OFF (capturing originals and applying its non-default state) auto-toggles Flux to the required state first, so scaling a Flux-managed workload down is not immediately reconciled back. Turning the dependent back ON leaves Flux as-is. Toggling Flux never touches dependent switches; Flux reconciliation remains the source of truth for workloads. The whole prerequisite cascade is journaled as one operation.
+A workflow may declare `requires: {flux: suspended}` or `{flux: active}`. Turning a dependent MODIFIED (capturing originals and applying its override) auto-toggles Flux to the required state first, so the override is not immediately reconciled back. Returning the dependent to DEFAULT leaves Flux as-is. Toggling Flux never touches dependent switches; Flux reconciliation remains the source of truth for workloads. The whole prerequisite cascade is journaled as one operation.
 
 ### Action Handlers
 
@@ -422,7 +441,7 @@ If a resource's observed state on the cluster no longer matches what Kill Switch
 If the tool is terminated (e.g. `SIGKILL`, system reboot, power cut):
 1. `killswitch status` flags the interrupted operation and its per-resource phases.
 2. Running `killswitch suspend` completes only the targets the interrupted operation had not verified.
-3. Running `killswitch restore` undoes only the targets the interrupted operation actually touched.
+3. Running `killswitch restore` (or `<switch> default`) undoes only the targets the interrupted operation actually touched.
 
 Resources outside the interrupted operation are never re-planned or overwritten by recovery.
 

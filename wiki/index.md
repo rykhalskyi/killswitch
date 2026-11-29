@@ -14,3 +14,4 @@
 - [tickets/t1-phase1-flux-toggle](pages/tickets/t1-phase1-flux-toggle.md) — Phase 1 plan for a Go CLI/TUI that suspends and restores all configured Flux Kustomizations and HelmReleases with JSON journaling and crash recovery.
 - [tickets/t2-phase2-safety-recovery](pages/tickets/t2-phase2-safety-recovery.md) — Phase 2 gap closure — TUI history, precise interrupted-run recovery, and per-resource conflict detection on top of the Phase 1 engine.
 - [tickets/t3-phase3-workload-controls](pages/tickets/t3-phase3-workload-controls.md) — Phase 3 — adopt layered switch/workflow config and action handlers, then implement Kubernetes workload scaling.
+- [tickets/t4-default-modified-switch-state](pages/tickets/t4-default-modified-switch-state.md) — Rework two-way switches around DEFAULT/MODIFIED positions with per-switch TUI aliases and position-based colors.

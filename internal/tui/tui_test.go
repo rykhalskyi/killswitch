@@ -220,7 +220,7 @@ func TestProgressOverlayKeepsBackground(t *testing.T) {
 	m.execProgress = "[3/16] Kustomization/apps (OK)"
 
 	view := m.View()
-	if got := strings.Count(view, "EXECUTING SUSPEND"); got != 1 {
+	if got := strings.Count(view, "EXECUTING MODIFIED"); got != 1 {
 		t.Fatalf("expected one progress dialog, got %d:\n%s", got, view)
 	}
 	if !strings.Contains(view, "DESCRIPTION") {
@@ -339,7 +339,7 @@ func TestHistoryView(t *testing.T) {
 	if !strings.Contains(view, "14/15") {
 		t.Fatalf("expected completed/target step count in history, got:\n%s", view)
 	}
-	if !strings.Contains(view, "OFF") {
+	if !strings.Contains(view, "MODIFIED") {
 		t.Fatalf("expected switch direction in history, got:\n%s", view)
 	}
 }
@@ -406,9 +406,12 @@ func TestHistoryDirectionLabel(t *testing.T) {
 		item engine.HistoryItem
 		want string
 	}{
-		{engine.HistoryItem{Direction: "off"}, "OFF"},
-		{engine.HistoryItem{Direction: "on"}, "ON"},
-		{engine.HistoryItem{Action: "suspend"}, "OFF"},
+		{engine.HistoryItem{Direction: "off"}, "MODIFIED"},
+		{engine.HistoryItem{Direction: "on"}, "DEFAULT"},
+		{engine.HistoryItem{Direction: "modified"}, "MODIFIED"},
+		{engine.HistoryItem{Direction: "default"}, "DEFAULT"},
+		{engine.HistoryItem{Action: "suspend"}, "MODIFIED"},
+		{engine.HistoryItem{Action: "restore"}, "DEFAULT"},
 		{engine.HistoryItem{Direction: "off", OneWay: true}, "ONE-WAY"},
 	}
 	for _, tc := range cases {
@@ -679,24 +682,45 @@ func TestSwitchIconSlotAlignment(t *testing.T) {
 }
 
 func TestSwitchPosition(t *testing.T) {
+	def := switchDef{id: "flux"}
 	m := NewModel(nil)
-	if got := m.switchState(); got.label != "… LOADING" || got.known {
+	if got := m.switchState(def); got.label != "… LOADING" || got.known {
 		t.Fatalf("nil status switch = %+v", got)
 	}
 
 	m.status = statusFromStates(false, false)
-	if got := m.switchState(); !got.known || !got.on || got.label != "● ON" {
+	if got := m.switchState(def); !got.known || got.modified || got.label != "● DEFAULT" {
 		t.Fatalf("all active switch = %+v", got)
 	}
 
 	m.status = statusFromStates(true, true)
-	if got := m.switchState(); !got.known || got.on || got.label != "○ OFF" {
+	if got := m.switchState(def); !got.known || !got.modified || got.label != "○ MODIFIED" {
 		t.Fatalf("all suspended switch = %+v", got)
 	}
 
 	m.status = statusFromStates(true, false)
-	if got := m.switchState(); !got.known || !got.on || got.label != "● ON" {
-		t.Fatalf("mixed cluster switch should stay ON, got %+v", got)
+	if got := m.switchState(def); !got.known || got.modified || got.label != "● DEFAULT" {
+		t.Fatalf("mixed cluster switch should stay DEFAULT, got %+v", got)
+	}
+}
+
+func TestSwitchAliasesDriveTUIDisplay(t *testing.T) {
+	def := switchDef{id: "navidrome", defaultAlias: "on", modifiedAlias: "off"}
+	if got := mapSwitchState(engine.SwitchDefault, def); got.label != "● on" || got.modified {
+		t.Fatalf("default alias = %+v", got)
+	} else if got.style.GetForeground() != defaultStyle.GetForeground() {
+		t.Fatalf("default position must be green, got %v", got.style.GetForeground())
+	}
+	if got := mapSwitchState(engine.SwitchModified, def); got.label != "○ off" || !got.modified {
+		t.Fatalf("modified alias = %+v", got)
+	} else if got.style.GetForeground() != modifiedStyle.GetForeground() {
+		t.Fatalf("modified position must be orange, got %v", got.style.GetForeground())
+	}
+	if got := mapSwitchState(engine.SwitchDefault, switchDef{id: "plain"}); got.label != "● DEFAULT" {
+		t.Fatalf("fallback default label = %+v", got)
+	}
+	if got := mapSwitchState(engine.SwitchModified, switchDef{id: "plain"}); got.label != "○ MODIFIED" {
+		t.Fatalf("fallback modified label = %+v", got)
 	}
 }
 
@@ -743,7 +767,7 @@ func TestOneWaySwitchActsAsButton(t *testing.T) {
 	m := NewModel(nil)
 	m.switches = []switchDef{{id: "cluster-shutdown", name: "Cluster Shutdown", oneWay: true}}
 	m.status = &engine.StatusReport{Switches: []engine.SwitchStatus{{
-		ID: "cluster-shutdown", State: engine.SwitchOn,
+		ID: "cluster-shutdown", State: engine.SwitchReady, OneWay: true,
 	}}}
 
 	id, dir, ok := m.nextTransition()
@@ -755,7 +779,7 @@ func TestOneWaySwitchActsAsButton(t *testing.T) {
 		t.Fatalf("one-way state = %q, want SHUTDOWN", got)
 	}
 
-	m.status.Switches[0].State = engine.SwitchOff
+	m.status.Switches[0].State = engine.SwitchDown
 	if got := m.switchStateAt(0).label; got != "○ DOWN" {
 		t.Fatalf("one-way state = %q, want DOWN", got)
 	}

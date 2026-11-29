@@ -55,7 +55,7 @@ func (e *Engine) ExecuteSwitch(ctx context.Context, switchID string, dir Directi
 		return nil, ErrConflict
 	}
 
-	if dir == DirectionOn && e.state.ActiveOp != nil && len(e.state.OriginalValues) == 0 && len(e.state.OriginalSuspended) == 0 {
+	if dir == DirectionDefault && e.state.ActiveOp != nil && len(e.state.OriginalValues) == 0 && len(e.state.OriginalSuspended) == 0 {
 		return nil, fmt.Errorf("%w: cannot restore without recorded original states", ErrUnsafeState)
 	}
 
@@ -103,7 +103,7 @@ func (e *Engine) ExecuteSwitch(ctx context.Context, switchID string, dir Directi
 			return nil, err
 		}
 		original := item.OriginalValue
-		if item.Direction == DirectionOff && original == nil {
+		if item.Direction == DirectionModified && original == nil {
 			original, err = handler.Capture(ctx, stepFromItem(item))
 			if err != nil {
 				failedCount++
@@ -152,7 +152,7 @@ func (e *Engine) ExecuteSwitch(ctx context.Context, switchID string, dir Directi
 		start := time.Now()
 		var observed any
 		var applyErr error
-		useRestore := item.Direction == DirectionOn && item.OriginalValue != nil &&
+		useRestore := item.Direction == DirectionDefault && item.OriginalValue != nil &&
 			handler.Equal(item.DesiredValue, item.OriginalValue)
 		if useRestore {
 			observed, applyErr = handler.Restore(ctx, stepFromItem(item), item.OriginalValue)
@@ -280,10 +280,10 @@ func (e *Engine) ExecuteSwitch(ctx context.Context, switchID string, dir Directi
 		report.GlobalStatus = GlobalStatusPartial
 		if opEndStatus == journal.StatusSuccess {
 			switch report.SwitchState {
-			case SwitchOff:
-				report.GlobalStatus = GlobalStatusSuspended
-			case SwitchOn:
-				report.GlobalStatus = GlobalStatusRestored
+			case SwitchModified:
+				report.GlobalStatus = GlobalStatusModified
+			case SwitchDefault:
+				report.GlobalStatus = GlobalStatusDefault
 			}
 		}
 	}

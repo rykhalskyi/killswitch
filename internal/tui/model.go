@@ -22,12 +22,14 @@ const (
 
 // switchDef describes one top-level switch in the main table.
 type switchDef struct {
-	id          string
-	name        string
-	description string
-	icon        string
-	workflow    string
-	oneWay      bool
+	id            string
+	name          string
+	description   string
+	icon          string
+	workflow      string
+	oneWay        bool
+	defaultAlias  string
+	modifiedAlias string
 }
 
 var defaultSwitchDefs = []switchDef{
@@ -140,12 +142,14 @@ func NewModel(eng *engine.Engine) Model {
 				}
 			}
 			m.switches = append(m.switches, switchDef{
-				id:          sw.ID,
-				name:        sw.Name,
-				description: sw.Description,
-				icon:        sw.Icon,
-				workflow:    sw.Workflow,
-				oneWay:      oneWay,
+				id:            sw.ID,
+				name:          sw.Name,
+				description:   sw.Description,
+				icon:          sw.Icon,
+				workflow:      sw.Workflow,
+				oneWay:        oneWay,
+				defaultAlias:  sw.Aliases.Default,
+				modifiedAlias: sw.Aliases.Modified,
 			})
 		}
 	}
@@ -181,6 +185,28 @@ func (m Model) switchDefs() []switchDef {
 		return m.switches
 	}
 	return defaultSwitchDefs
+}
+
+// pendingDirection returns the planned switch position, falling back to the
+// legacy action when only one was provided (older tests and call sites).
+func (m Model) pendingDirection() engine.Direction {
+	if m.pendingDir != "" {
+		return m.pendingDir
+	}
+	if m.pendingAction == engine.ActionSuspend {
+		return engine.DirectionModified
+	}
+	return engine.DirectionDefault
+}
+
+// switchDefByID returns the configured switch with the given id.
+func (m Model) switchDefByID(id string) switchDef {
+	for _, def := range m.switchDefs() {
+		if def.id == id {
+			return def
+		}
+	}
+	return m.selectedSwitch()
 }
 
 // selectedSwitch returns the switch at the cursor.

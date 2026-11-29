@@ -195,9 +195,9 @@ func (e *Engine) OrderedResources(action Action) []config.Resource {
 	if wf == nil {
 		return nil
 	}
-	dir := DirectionOn
+	dir := DirectionDefault
 	if action == ActionSuspend {
-		dir = DirectionOff
+		dir = DirectionModified
 	}
 	var out []config.Resource
 	for _, step := range orderedSteps(wf, dir) {
@@ -208,18 +208,18 @@ func (e *Engine) OrderedResources(action Action) []config.Resource {
 
 // BuildPlan is the legacy Flux plan entry point.
 func (e *Engine) BuildPlan(ctx context.Context, action Action) (*Plan, error) {
-	dir := DirectionOn
+	dir := DirectionDefault
 	if action == ActionSuspend {
-		dir = DirectionOff
+		dir = DirectionModified
 	}
 	return e.BuildSwitchPlan(ctx, e.FluxSwitchID(), dir)
 }
 
 // Execute is the legacy Flux execution entry point.
 func (e *Engine) Execute(ctx context.Context, action Action, force bool, onProgress ProgressFunc) (*ExecutionReport, error) {
-	dir := DirectionOn
+	dir := DirectionDefault
 	if action == ActionSuspend {
-		dir = DirectionOff
+		dir = DirectionModified
 	}
 	return e.ExecuteSwitch(ctx, e.FluxSwitchID(), dir, force, onProgress)
 }

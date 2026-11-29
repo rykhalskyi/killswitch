@@ -12,14 +12,15 @@ import (
 // switchYAMLDoc is the effective configuration of one switch: its entry from
 // switches.yaml plus the workflow it references.
 type switchYAMLDoc struct {
-	ID          string           `yaml:"id"`
-	Name        string           `yaml:"name"`
-	Description string           `yaml:"description,omitempty"`
-	Icon        string           `yaml:"icon,omitempty"`
-	Workflow    string           `yaml:"workflow"`
-	Requires    *config.Requires `yaml:"requires,omitempty"`
-	Steps       []config.Step    `yaml:"steps,omitempty"`
-	OnError     string           `yaml:"on_error,omitempty"`
+	ID          string                `yaml:"id"`
+	Name        string                `yaml:"name"`
+	Description string                `yaml:"description,omitempty"`
+	Icon        string                `yaml:"icon,omitempty"`
+	Workflow    string                `yaml:"workflow"`
+	Aliases     *config.SwitchAliases `yaml:"aliases,omitempty"`
+	Requires    *config.Requires      `yaml:"requires,omitempty"`
+	Steps       []config.Step         `yaml:"steps,omitempty"`
+	OnError     string                `yaml:"on_error,omitempty"`
 }
 
 // openSwitchYAML loads the YAML view for the switch at the cursor.
@@ -40,6 +41,10 @@ func (m Model) switchYAMLLines(def switchDef) []string {
 	}
 	if m.eng != nil {
 		if cfg := m.eng.Config(); cfg != nil {
+			if sw := cfg.SwitchByID(def.id); sw != nil && (sw.Aliases.Default != "" || sw.Aliases.Modified != "") {
+				aliases := sw.Aliases
+				doc.Aliases = &aliases
+			}
 			if wf := cfg.Workflows[def.workflow]; wf != nil {
 				if wf.Requires.Flux != "" {
 					req := wf.Requires

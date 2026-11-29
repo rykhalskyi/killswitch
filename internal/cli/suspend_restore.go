@@ -91,11 +91,11 @@ func switchTimeout(cfg *config.Config, switchID string, base time.Duration, expl
 }
 
 func handleSuspend(args []string) int {
-	return handleSwitchWithDefault(args, engine.DirectionOff, "flux")
+	return handleSwitchWithDefault(args, engine.DirectionModified, "flux")
 }
 
 func handleRestore(args []string) int {
-	return handleSwitchWithDefault(args, engine.DirectionOn, "flux")
+	return handleSwitchWithDefault(args, engine.DirectionDefault, "flux")
 }
 
 func extractSwitchID(args []string) (string, []string) {

@@ -99,14 +99,23 @@ func (m Model) renderStepDetail(bodyHeight int, st engine.SwitchStatus) string {
 		if !step.Exists {
 			observed = "MISSING"
 		}
+		def := m.switchDefByID(st.ID)
 		stateLabel := step.State
-		if m.selectedSwitch().oneWay {
-			switch engine.SwitchState(step.State) {
-			case engine.SwitchOn:
+		switch engine.SwitchState(step.State) {
+		case engine.SwitchDefault:
+			if def.oneWay {
 				stateLabel = "READY"
-			case engine.SwitchOff:
+			} else {
+				stateLabel = def.positionText(engine.SwitchDefault)
+			}
+		case engine.SwitchModified:
+			if def.oneWay {
 				stateLabel = "DOWN"
-			case engine.SwitchMixed:
+			} else {
+				stateLabel = def.positionText(engine.SwitchModified)
+			}
+		case engine.SwitchMixed:
+			if def.oneWay {
 				stateLabel = "PARTIAL"
 			}
 		}

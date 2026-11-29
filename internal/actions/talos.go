@@ -194,7 +194,7 @@ func (h *TalosShutdownHandler) Capture(ctx context.Context, step config.Step) (a
 }
 
 func (h *TalosShutdownHandler) Desired(step config.Step, direction string, original any) (any, error) {
-	if direction == config.DirectionOn {
+	if config.NormalizeDirection(direction) == config.DirectionDefault {
 		return nil, ErrIrreversible
 	}
 	return nodeDown, nil

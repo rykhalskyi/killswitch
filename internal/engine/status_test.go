@@ -73,7 +73,7 @@ func TestStatusToleratesPerSwitchProbeErrors(t *testing.T) {
 		t.Fatalf("bad switch = %+v, want UNKNOWN with an error", bad)
 	}
 	good := report.Switches[1]
-	if good.ID != "good" || good.State != SwitchOn || good.Error != "" {
-		t.Fatalf("good switch = %+v, want ON with no error", good)
+	if good.ID != "good" || good.State != SwitchReady || !good.OneWay || good.Error != "" {
+		t.Fatalf("good switch = %+v, want one-way READY with no error", good)
 	}
 }

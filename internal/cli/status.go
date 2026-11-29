@@ -147,10 +147,10 @@ func encodeJSON(v any) int {
 
 func formatGlobalStatus(status engine.GlobalStatus) string {
 	switch status {
-	case engine.GlobalStatusSuspended:
-		return "SUSPENDED (all targets frozen)"
-	case engine.GlobalStatusRestored:
-		return "RESTORED (all targets match original states)"
+	case engine.GlobalStatusModified:
+		return "MODIFIED (all targets frozen)"
+	case engine.GlobalStatusDefault:
+		return "DEFAULT (all targets match original states)"
 	case engine.GlobalStatusPartial:
 		return "PARTIAL (targets in mixed state)"
 	default:

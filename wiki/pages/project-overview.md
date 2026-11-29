@@ -65,12 +65,12 @@ Phases 1–3 are implemented; see [T2](tickets/t2-phase2-safety-recovery.md) and
 
 ## Key concepts
 
-- **Switch** — the user-visible control in the TUI. A switch is an operational state (ON/OFF), not a command; it must not reference Kubernetes, Flux, SSH, or scripts.
+- **Switch** — the user-visible control in the TUI. A switch is an operational position (DEFAULT/MODIFIED), not a command; it must not reference Kubernetes, Flux, SSH, or scripts.
 - **Workflow** — the ordered steps a switch runs in each direction, with declared prerequisites.
 - **Action handler** — the Go capability that validates, captures, executes, verifies, and restores one step.
 - **Resource** — a configured target (Flux `Kustomization` / `HelmRelease`, later workloads, nodes, network rules) identified by kind, namespace, and name.
 - **Operation** — a switch transition run over its workflow steps, journaled in `journal.jsonl`.
 - **Original state** — the per-target state captured before an operation and used to restore it; typed per action, not a single boolean.
-- **Partial failure** — some steps succeeded and others did not; a switch must never show a clean ON/OFF state until every configured target is verified.
+- **Partial failure** — some steps succeeded and others did not; a switch must never show a clean DEFAULT/MODIFIED position until every configured target is verified.
 
 See [build-deploy](build-deploy.md) for commands.

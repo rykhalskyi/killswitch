@@ -15,10 +15,11 @@ This manual explains how to configure, operate, and troubleshoot Kill Switch (`k
 | Command | Purpose | Key Flags |
 |---|---|---|
 | `killswitch status` | View switch and cluster state | `--switch ID`, `--json` |
-| `killswitch <switch-id> on` | Restore originals / apply the ON state | `--dry-run`, `--yes`, `--force` |
-| `killswitch <switch-id> off` | Capture originals / apply the OFF state | `--dry-run`, `--yes`, `--force` |
-| `killswitch suspend` | Alias for `flux off` | `--dry-run`, `--yes`, `--force` |
-| `killswitch restore` | Alias for `flux on` | `--dry-run`, `--yes`, `--force` |
+| `killswitch <switch-id> default` | Return to the git/Flux baseline (restore originals) | `--dry-run`, `--yes`, `--force` |
+| `killswitch <switch-id> modified` | Capture originals / apply the override | `--dry-run`, `--yes`, `--force` |
+| `killswitch suspend` | Alias for `flux modified` | `--dry-run`, `--yes`, `--force` |
+| `killswitch restore` | Alias for `flux default` | `--dry-run`, `--yes`, `--force` |
+| `killswitch <switch-id> on\|off` | Deprecated aliases for default/modified | `--dry-run`, `--yes`, `--force` |
 | `killswitch validate` | Validate layered config without a cluster | — |
 | `killswitch history` | Inspect past journaled operations | `--switch ID`, `--limit N`, `--json`, `--details` |
 | `killswitch tui` | Interactive terminal UI | — |
@@ -45,15 +46,18 @@ switches:
     description: Suspend or resume Flux reconciliation
     icon: ⭐
     workflow: flux
+    aliases: {default: active, modified: suspended}
   - id: navidrome
     name: Navidrome
     description: Scale the Navidrome music server to zero (auto-suspends Flux)
     workflow: navidrome
+    aliases: {default: on, modified: off}
   - id: cloudflared
     name: Cloudflared
     description: Scale Cloudflared to zero and close the tunnel (auto-suspends Flux)
     icon: 🌐
     workflow: cloudflared
+    aliases: {default: on, modified: off}
   - id: cluster-shutdown
     name: Cluster Shutdown
     description: Power off 235 → 234 → 233 (one-way; no automatic restore)
@@ -72,15 +76,15 @@ steps:
     action: kubernetes.scale
     target: {kind: Deployment, namespace: navidrome, name: navidrome}
     states:
-      off: {replicas: 0}
-      on: {restore: previous, default: 1}
+      modified: {replicas: 0}
+      default: {restore: previous, default: 1}
 ```
 
-`icon` is optional; it renders in a fixed-width slot in the TUI, leaving blank space when unset.
+`icon` is optional; it renders in a fixed-width slot in the TUI, leaving blank space when unset. `aliases` is optional and TUI-only: configured labels replace `DEFAULT`/`MODIFIED` in the list and detail views. DEFAULT is always green; MODIFIED is always orange.
 
-Steps run in declaration order for ON and in reverse order for OFF. `requires.flux` accepts `suspended`, `active`, or `any` and creates a one-way Flux interlock (a dependent may suspend Flux before scaling down).
+Steps run in declaration order for DEFAULT and in reverse order for MODIFIED. `requires.flux` accepts `suspended`, `active`, or `any` and creates a one-way Flux interlock (a dependent may suspend Flux before applying its override).
 
-A workflow with `one_way: true` is a button: it has no ON side, always runs its steps in declaration order, and refuses ON transitions. One-way workflows cannot require Flux.
+A workflow with `one_way: true` is a button: it has no DEFAULT side, always runs its steps in declaration order, and refuses DEFAULT transitions. One-way workflows cannot require Flux and cannot declare aliases.
 
 ```yaml
 # workflows/cluster-shutdown.yaml
@@ -108,27 +112,27 @@ Validation rules:
 - `requires.flux` is `suspended`, `active`, or `any`; the Flux switch cannot require itself, and one-way workflows cannot require Flux.
 - Legacy single-file `flux.resources` configs are rejected. Run `killswitch validate` to check a config without a cluster.
 
-Originals are captured only on ON→OFF, never overwritten, and typed per action. An ON transition without a recorded original is refused unless `states.on.default` is set.
+Originals are captured only when entering MODIFIED (legacy `off`), never overwritten, and typed per action. A DEFAULT transition without a recorded original is refused unless `states.default.default` is set. Legacy `states.on`/`states.off` keys are accepted with a deprecation warning.
 
 ---
 
 ## 3. Workflows
 
-### 3.0 Switch Transitions (`on` / `off`)
+### 3.0 Switch Transitions (`default` / `modified`)
 
-Any configured switch can be toggled by id:
+Each switch has two positions. DEFAULT is the baseline owned by git and applied by Flux; it may be active or inactive. MODIFIED is the override Kill Switch applies.
 
 ```bash
-killswitch navidrome off --dry-run
-killswitch navidrome off --yes
-killswitch navidrome on --yes
+killswitch navidrome modified --dry-run
+killswitch navidrome modified --yes
+killswitch navidrome default --yes
 ```
 
-OFF captures the original state for every step (replicas or suspend flags) before applying the non-default state. ON restores those originals, or applies a fixed/default value when no original exists. If a workflow requires Flux suspended, turning it OFF first suspends Flux in the same operation; turning it back ON leaves Flux as-is. Toggling Flux never modifies dependent switches; Flux reconciliation is the source of truth for workload state.
+MODIFIED captures the original state for every step (replicas or suspend flags) before applying the override. DEFAULT restores those originals, or applies a fixed/default value when no original exists. If a workflow requires Flux suspended, entering MODIFIED first suspends Flux in the same operation; returning to DEFAULT leaves Flux as-is. Toggling Flux never modifies dependent switches; Flux reconciliation is the source of truth for workload state. `on`/`off` remain aliases for `default`/`modified`.
 
-A one-way switch (`one_way: true`) is a button, not a toggle: `ctrl+t` in the TUI or `killswitch <switch-id> off` runs it once in declaration order, and `on` is refused. Its `STATE` cell shows `▶ SHUTDOWN` when its targets are up, `○ DOWN` when they are all off, or `◐ PARTIAL` when mixed. A switch whose live probe fails shows `⚠ ERROR` (state `UNKNOWN`) while the other switches still render; the per-step error is available in the properties view.
+A one-way switch (`one_way: true`) is a button, not a toggle: `ctrl+t` in the TUI or `killswitch <switch-id> modified` runs it once in declaration order, and `default` is refused. Its `STATE` cell shows `▶ SHUTDOWN` when its targets are up, `○ DOWN` when they are all off, or `◐ PARTIAL` when mixed. Because a one-way switch is an action rather than a position, `killswitch status` and its JSON output report `READY`/`DOWN`/`PARTIAL` (never DEFAULT/MODIFIED). A switch whose live probe fails shows `⚠ ERROR` (state `UNKNOWN`) while the other switches still render; the per-step error is available in the properties view.
 
-`killswitch suspend` and `killswitch restore` remain aliases for the Flux switch (`flux off` / `flux on`).
+`killswitch suspend` and `killswitch restore` remain aliases for the Flux switch (`flux modified` / `flux default`).
 
 ### 3.1 Inspecting Cluster Status
 
@@ -146,8 +150,8 @@ Output fields:
 - `GEN/OBS`: `metadata.generation` vs `status.observedGeneration`. Flagged with `(!)` if controller reconciliation is lagging.
 - `PHASE`: Active in-progress phase during operations or recovery (`in_progress`, `ok`, `error`).
 - `Global State`:
-  - `SUSPENDED`: All configured resources verified suspended.
-  - `RESTORED`: All configured resources match recorded original baselines.
+  - `MODIFIED`: All configured resources verified in their modified position.
+  - `DEFAULT`: All configured resources match the recorded default baseline.
   - `PARTIAL`: Mixed state; requires intervention.
 
 A switch whose live probe fails is reported as `UNKNOWN` with a `Warning:`/`Error:` line instead of failing the entire status query.
@@ -242,7 +246,7 @@ killswitch history --details
 killswitch history --json
 ```
 
-Each row shows the time, switch name, direction (`ON`, `OFF`, or `ONE-WAY`), result status, completed/target steps, and duration. `--details` expands every operation into its workflow steps with the action, target, result, original/desired/observed values, and errors. `--json` includes the same per-step records.
+Each row shows the time, switch name, direction (`DEFAULT`, `MODIFIED`, or `ONE-WAY`), result status, completed/target steps, and duration. `--details` expands every operation into its workflow steps with the action, target, result, original/desired/observed values, and errors. `--json` includes the same per-step records.
 
 In the TUI, press `h` to open the same history view; `↑`/`↓` selects an operation, `Enter` opens its step details, `l` opens the raw journal records for the selected operation (scrollable with `↑`/`↓`, `g`/`G`, `PgUp`/`PgDn`), and `Esc` returns. Both read `Engine.History`, so the CLI and TUI always agree.
 
@@ -281,8 +285,8 @@ Located at `$XDG_STATE_HOME/killswitch/journal.jsonl` (mode `0600`):
 ### 4.5 Interrupted Run Recovery
 - If terminated mid-run, `status` surfaces the interrupted operation and its per-resource phases.
 - Recovery is scoped to the steps recorded in `ActiveOp.StepStates` (with legacy `ResourceStates` replay for v1 journals). Originals are never recaptured during recovery.
-- `killswitch suspend` completes only the targets the interrupted suspend had not verified as suspended.
-- `killswitch restore` reverts only the targets the interrupted operation actually touched, using their recorded originals.
+- `killswitch suspend` completes only the targets the interrupted MODIFIED operation had not verified.
+- `killswitch restore` (or `<switch> default`) reverts only the targets the interrupted operation actually touched, using their recorded originals.
 - Resources outside the interrupted operation are left untouched.
 
 ---

@@ -33,7 +33,8 @@ func historySwitchLabel(item engine.HistoryItem) string {
 	return "flux"
 }
 
-// historyDirectionLabel shows ON/OFF for toggles and ONE-WAY for buttons.
+// historyDirectionLabel shows DEFAULT/MODIFIED for toggles and ONE-WAY for
+// buttons. Legacy on/off/suspend/restore records are translated.
 func historyDirectionLabel(item engine.HistoryItem) string {
 	if item.OneWay {
 		return "ONE-WAY"
@@ -43,10 +44,10 @@ func historyDirectionLabel(item engine.HistoryItem) string {
 		direction = item.Action
 	}
 	switch direction {
-	case "suspend":
-		return "OFF"
-	case "restore":
-		return "ON"
+	case "modified", "off", "suspend":
+		return "MODIFIED"
+	case "default", "on", "restore":
+		return "DEFAULT"
 	case "":
 		return "-"
 	default:

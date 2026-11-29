@@ -2,9 +2,11 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -32,7 +34,7 @@ func (f *recordingTalosHandler) Capture(ctx context.Context, step config.Step) (
 }
 
 func (f *recordingTalosHandler) Desired(_ config.Step, direction string, _ any) (any, error) {
-	if direction == config.DirectionOn {
+	if config.NormalizeDirection(direction) == config.DirectionDefault {
 		return nil, actions.ErrIrreversible
 	}
 	return "down", nil
@@ -102,6 +104,37 @@ func TestOneWayRunsInDeclaredOrder(t *testing.T) {
 	want := []string{"192.168.2.235", "192.168.2.234", "192.168.2.233"}
 	if fmt.Sprint(handler.order) != fmt.Sprint(want) {
 		t.Fatalf("shutdown order = %v, want %v", handler.order, want)
+	}
+}
+
+func TestOneWayDoesNotDriftWhenNodesReturn(t *testing.T) {
+	handler := &recordingTalosHandler{up: map[string]bool{
+		"192.168.2.235": true,
+		"192.168.2.234": true,
+		"192.168.2.233": true,
+	}}
+	eng := New(oneWayConfig(), nil, t.TempDir(), "test", nil)
+	eng.SetTalosHandler(handler)
+	ctx := context.Background()
+	if err := eng.Init(ctx); err != nil {
+		t.Fatalf("Init failed: %v", err)
+	}
+	t.Cleanup(func() { _ = eng.Close() })
+
+	if _, err := eng.ExecuteSwitch(ctx, "cluster-shutdown", DirectionModified, false, nil); err != nil {
+		t.Fatalf("shutdown failed: %v", err)
+	}
+	if got, err := eng.switchState(ctx, "cluster-shutdown"); err != nil || got != SwitchModified {
+		t.Fatalf("after shutdown = %s, %v; want MODIFIED", got, err)
+	}
+
+	// Nodes are manually powered back on. A one-way button is ready again; it
+	// must not be reported as drift from the previous shutdown operation.
+	for name := range handler.up {
+		handler.up[name] = true
+	}
+	if got, err := eng.switchState(ctx, "cluster-shutdown"); err != nil || got != SwitchDefault {
+		t.Fatalf("after manual power-on = %s, %v; want DEFAULT", got, err)
 	}
 }
 
@@ -180,5 +213,58 @@ func TestOneWayPlanCarriesStepTimeout(t *testing.T) {
 		if got := item.Timeout.Duration(); got != want[i] {
 			t.Fatalf("item %d timeout = %s, want %s", i, got, want[i])
 		}
+	}
+}
+
+func TestOneWayStatusReportsActionState(t *testing.T) {
+	handler := &recordingTalosHandler{up: map[string]bool{
+		"192.168.2.235": true,
+		"192.168.2.234": true,
+		"192.168.2.233": true,
+	}}
+	eng := New(oneWayConfig(), nil, t.TempDir(), "test", nil)
+	eng.SetTalosHandler(handler)
+	ctx := context.Background()
+	if err := eng.Init(ctx); err != nil {
+		t.Fatalf("Init failed: %v", err)
+	}
+	t.Cleanup(func() { _ = eng.Close() })
+
+	st, err := eng.StatusForSwitch(ctx, "cluster-shutdown")
+	if err != nil {
+		t.Fatalf("StatusForSwitch failed: %v", err)
+	}
+	if !st.OneWay || st.State != SwitchReady {
+		t.Fatalf("before shutdown = %+v, want one-way READY", st)
+	}
+
+	if _, err := eng.ExecuteSwitch(ctx, "cluster-shutdown", DirectionModified, false, nil); err != nil {
+		t.Fatalf("shutdown failed: %v", err)
+	}
+	st, err = eng.StatusForSwitch(ctx, "cluster-shutdown")
+	if err != nil {
+		t.Fatalf("StatusForSwitch failed: %v", err)
+	}
+	if st.State != SwitchDown {
+		t.Fatalf("after shutdown state = %s, want DOWN", st.State)
+	}
+
+	data, err := json.Marshal(st)
+	if err != nil {
+		t.Fatalf("marshal failed: %v", err)
+	}
+	if !strings.Contains(string(data), `"state":"DOWN"`) || !strings.Contains(string(data), `"oneWay":true`) {
+		t.Fatalf("one-way JSON = %s, want state DOWN and oneWay true", data)
+	}
+
+	for name := range handler.up {
+		handler.up[name] = true
+	}
+	st, err = eng.StatusForSwitch(ctx, "cluster-shutdown")
+	if err != nil {
+		t.Fatalf("StatusForSwitch failed: %v", err)
+	}
+	if st.State != SwitchReady {
+		t.Fatalf("after power-on state = %s, want READY", st.State)
 	}
 }

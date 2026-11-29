@@ -136,6 +136,115 @@ steps:
 	}
 }
 
+func TestLegacyStateKeysTranslatedWithWarning(t *testing.T) {
+	dir := writeLayered(t, `
+switches:
+  - id: flux
+    name: Flux Reconciliation
+    workflow: flux
+`, `
+id: flux
+steps:
+  - id: apps
+    action: flux.suspend
+    target: {kind: Kustomization, namespace: flux-system, name: apps}
+    states:
+      off: {suspend: true}
+      on: {restore: previous, default: false}
+`)
+	cfg, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	step := cfg.Workflows["flux"].Steps[0]
+	if step.States.Default == nil || step.States.Modified == nil {
+		t.Fatalf("legacy states were not translated: %+v", step.States)
+	}
+	if step.States.On != nil || step.States.Off != nil {
+		t.Fatalf("legacy fields should be cleared after normalization: %+v", step.States)
+	}
+	if len(cfg.Warnings) != 2 {
+		t.Fatalf("expected two deprecation warnings, got %v", cfg.Warnings)
+	}
+}
+
+func TestLegacyAndCanonicalStateKeysConflict(t *testing.T) {
+	dir := writeLayered(t, `
+switches:
+  - id: flux
+    name: Flux Reconciliation
+    workflow: flux
+`, `
+id: flux
+steps:
+  - id: apps
+    action: flux.suspend
+    target: {kind: Kustomization, namespace: flux-system, name: apps}
+    states:
+      on: {suspend: false}
+      default: {suspend: false}
+`)
+	if _, err := Load(dir); err == nil {
+		t.Fatal("expected an error when both states.on and states.default are set")
+	}
+}
+
+func TestSwitchAliases(t *testing.T) {
+	dir := writeLayered(t, `
+switches:
+  - id: navidrome
+    name: Navidrome
+    workflow: media
+    aliases:
+      default: " on "
+      modified: off
+`, `
+id: media
+steps:
+  - id: navidrome
+    action: kubernetes.scale
+    target: {kind: Deployment, namespace: navidrome, name: navidrome}
+    states:
+      modified: {replicas: 0}
+      default: {restore: previous, default: 1}
+`)
+	if err := os.Rename(filepath.Join(dir, "workflows", "flux.yaml"), filepath.Join(dir, "workflows", "media.yaml")); err != nil {
+		t.Fatalf("renaming workflow: %v", err)
+	}
+	cfg, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load failed: %v", err)
+	}
+	got := cfg.Switches[0].Aliases
+	if got.Default != "on" || got.Modified != "off" {
+		t.Fatalf("aliases = %+v, want trimmed on/off", got)
+	}
+}
+
+func TestOneWaySwitchRejectsAliases(t *testing.T) {
+	dir := writeLayered(t, `
+switches:
+  - id: cluster-shutdown
+    name: Cluster Shutdown
+    workflow: cluster-shutdown
+    aliases:
+      modified: off
+`, `
+id: cluster-shutdown
+one_way: true
+steps:
+  - id: 01
+    action: talos.shutdown
+    target: {kind: Node, name: "192.168.2.235"}
+`)
+	if err := os.Rename(filepath.Join(dir, "workflows", "flux.yaml"), filepath.Join(dir, "workflows", "cluster-shutdown.yaml")); err != nil {
+		t.Fatalf("renaming workflow: %v", err)
+	}
+	if _, err := Load(dir); err == nil {
+		t.Fatal("expected one-way switch aliases to be rejected")
+	}
+}
+
 func TestLegacyOnlyWorkflowSynthesized(t *testing.T) {
 	cfg := &Config{Flux: FluxConfig{Resources: []Resource{
 		{Kind: KindKustomization, Namespace: "flux-system", Name: "apps"},
