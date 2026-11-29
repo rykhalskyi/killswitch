@@ -35,18 +35,22 @@ const (
 	ActionRestore Action = "restore"
 )
 
-// Direction is the switch transition: ON is the operational default, OFF is
-// the non-default state where originals are captured.
+// Direction is the switch position being entered. DEFAULT is the baseline
+// owned by git/Flux; MODIFIED is the override where originals are captured.
 type Direction string
 
 const (
-	DirectionOn  Direction = "on"
-	DirectionOff Direction = "off"
+	DirectionDefault  Direction = "default"
+	DirectionModified Direction = "modified"
+
+	// Deprecated aliases kept for older callers.
+	DirectionOn  = DirectionDefault
+	DirectionOff = DirectionModified
 )
 
-// LegacyAction maps an old CLI action to a switch direction.
+// LegacyAction maps a switch direction to the legacy Flux action label.
 func LegacyAction(d Direction) Action {
-	if d == DirectionOff {
+	if d == DirectionModified {
 		return ActionSuspend
 	}
 	return ActionRestore
@@ -55,22 +59,38 @@ func LegacyAction(d Direction) Action {
 type GlobalStatus string
 
 const (
-	GlobalStatusSuspended GlobalStatus = "suspended"
-	GlobalStatusRestored  GlobalStatus = "restored"
-	GlobalStatusPartial   GlobalStatus = "partial"
-	GlobalStatusUnknown   GlobalStatus = "unknown"
+	GlobalStatusDefault  GlobalStatus = "default"
+	GlobalStatusModified GlobalStatus = "modified"
+	GlobalStatusPartial  GlobalStatus = "partial"
+	GlobalStatusUnknown  GlobalStatus = "unknown"
+
+	// Deprecated aliases.
+	GlobalStatusSuspended = GlobalStatusModified
+	GlobalStatusRestored  = GlobalStatusDefault
 )
 
 // SwitchState is the switch position derived from live observation.
 type SwitchState string
 
 const (
-	SwitchOn      SwitchState = "ON"
-	SwitchOff     SwitchState = "OFF"
-	SwitchMixed   SwitchState = "MIXED"
-	SwitchDrift   SwitchState = "DRIFT"
-	SwitchMissing SwitchState = "MISSING"
-	SwitchUnknown SwitchState = "UNKNOWN"
+	SwitchDefault  SwitchState = "DEFAULT"
+	SwitchModified SwitchState = "MODIFIED"
+	SwitchMixed    SwitchState = "MIXED"
+	SwitchDrift    SwitchState = "DRIFT"
+	SwitchMissing  SwitchState = "MISSING"
+	SwitchUnknown  SwitchState = "UNKNOWN"
+
+	// One-way switches are actions, not positions: READY means the targets are
+	// still up and the action can run, DOWN means it has already been applied,
+	// and PARTIAL means some targets are down. These are only reported for
+	// one_way workflows, which never expose DEFAULT/MODIFIED.
+	SwitchReady   SwitchState = "READY"
+	SwitchDown    SwitchState = "DOWN"
+	SwitchPartial SwitchState = "PARTIAL"
+
+	// Deprecated aliases: ON/OFF are now DEFAULT/MODIFIED.
+	SwitchOn  = SwitchDefault
+	SwitchOff = SwitchModified
 )
 
 // PlanItem describes the planned action on one workflow step.
@@ -180,6 +200,7 @@ type SwitchStatus struct {
 	Description string       `json:"description"`
 	Workflow    string       `json:"workflow"`
 	State       SwitchState  `json:"state"`
+	OneWay      bool         `json:"oneWay,omitempty"`
 	Error       string       `json:"error,omitempty"`
 	Requires    string       `json:"requiresFlux,omitempty"`
 	Steps       []StepStatus `json:"steps,omitempty"`

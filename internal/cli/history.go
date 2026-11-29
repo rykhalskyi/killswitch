@@ -133,10 +133,10 @@ func historyDirectionLabel(item engine.HistoryItem) string {
 		direction = item.Action
 	}
 	switch direction {
-	case "suspend":
-		return "OFF"
-	case "restore":
-		return "ON"
+	case "modified", "off", "suspend":
+		return "MODIFIED"
+	case "default", "on", "restore":
+		return "DEFAULT"
 	case "":
 		return "-"
 	default:

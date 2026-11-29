@@ -225,7 +225,7 @@ func (s *State) ApplyEvent(e *journal.Event) {
 	} else if e.Workflow != "" {
 		stepKey = e.Workflow + "/" + e.Step
 	}
-	offDirection := e.Direction == "off" || (e.Direction == "" && e.Action == journal.ActionSuspend)
+	modifiedDirection := e.Direction == "modified" || e.Direction == "off" || (e.Direction == "" && e.Action == journal.ActionSuspend)
 
 	switch e.Event {
 	case journal.EventOpStart:
@@ -270,8 +270,9 @@ func (s *State) ApplyEvent(e *journal.Event) {
 				Original: original,
 			}
 		}
-		// Capture typed originals when entering the non-default (OFF) state.
-		if offDirection && original != nil && stepKey != "" {
+		// Capture typed originals when entering the modified override state.
+		// Legacy off/suspend directions are treated as modified.
+		if modifiedDirection && original != nil && stepKey != "" {
 			if _, exists := s.OriginalValues[stepKey]; !exists {
 				s.OriginalValues[stepKey] = OriginalValue{Action: e.Action, Value: original}
 			}

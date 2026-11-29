@@ -23,3 +23,5 @@ Append-only decision record. The "why" lives here; the full change history lives
 - [2026-11-21] D-19 — Remove the automatic reverse Flux-dependent cascade (D-19) — because resuming Flux scaled unrelated running dependents to zero; toggling Flux must leave dependents alone and let reconciliation converge them
 
 - [2026-11-22] D-20 — Model one-way actions as one_way: true workflows that run in declaration order and refuse ON, with talos.shutdown as the first irreversible handler — because buttons have no restore side, so reversing steps or recording a fake original adds no safety; sequential node shutdown needs each step to wait for the previous node to disappear
+- [2026-11-29] D-21 — Model two-way switches as DEFAULT/MODIFIED positions with capture on MODIFIED and restore on DEFAULT — because every switch is an override against a git/Flux-owned baseline that may itself be active or inactive
+- [2026-11-29] D-22 — Add per-switch TUI-only aliases for the DEFAULT/MODIFIED labels — because infrastructure meaning differs per switch (active/suspended, on/off) while the engine and machine output should keep one canonical vocabulary

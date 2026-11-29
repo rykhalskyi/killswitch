@@ -13,11 +13,7 @@ func (m Model) pendingTransition() (string, engine.Direction) {
 		return m.pendingSwitch, m.pendingDir
 	}
 	sw := m.selectedSwitch()
-	dir := engine.DirectionOn
-	if m.pendingAction == engine.ActionSuspend {
-		dir = engine.DirectionOff
-	}
-	return sw.id, dir
+	return sw.id, m.pendingDirection()
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {

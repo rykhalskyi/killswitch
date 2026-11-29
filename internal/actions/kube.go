@@ -164,22 +164,22 @@ func (h *CronJobSuspendHandler) Capture(ctx context.Context, step config.Step) (
 }
 
 func (h *CronJobSuspendHandler) Desired(step config.Step, direction string, original any) (any, error) {
-	if direction == config.DirectionOn {
-		if restore, _ := step.States.On.StringValue("restore"); restore == "previous" {
+	if config.NormalizeDirection(direction) == config.DirectionDefault {
+		if restore, _ := step.States.Default.StringValue("restore"); restore == "previous" {
 			if original == nil {
-				if def, ok := Bool(step.States.On["default"]); ok {
+				if def, ok := Bool(step.States.Default["default"]); ok {
 					return def, nil
 				}
 				return nil, ErrMissingOriginal
 			}
 			return original, nil
 		}
-		if v, ok := Bool(step.States.On["suspend"]); ok {
+		if v, ok := Bool(step.States.Default["suspend"]); ok {
 			return v, nil
 		}
 		return false, nil
 	}
-	if v, ok := Bool(step.States.Off["suspend"]); ok {
+	if v, ok := Bool(step.States.Modified["suspend"]); ok {
 		return v, nil
 	}
 	return true, nil

@@ -84,6 +84,7 @@ func (e *Engine) switchStatus(ctx context.Context, sw *config.Switch) (SwitchSta
 		return st, nil
 	}
 	st.Requires = wf.Requires.Flux
+	st.OneWay = wf.OneWay
 
 	stateNow, err := e.switchState(ctx, sw.ID)
 	if err != nil {
@@ -91,6 +92,10 @@ func (e *Engine) switchStatus(ctx context.Context, sw *config.Switch) (SwitchSta
 		// the caller can still render the other switches.
 		st.State = SwitchUnknown
 		st.Error = err.Error()
+	} else if wf.OneWay {
+		// One-way switches are actions, not two-position toggles, so they
+		// report readiness instead of DEFAULT/MODIFIED.
+		st.State = oneWayState(stateNow)
 	} else {
 		st.State = stateNow
 	}
@@ -124,26 +129,27 @@ func (e *Engine) stepState(step config.Step, handler actions.Handler, observed a
 	if !exists {
 		return string(SwitchMissing)
 	}
-	offDesired, offErr := handler.Desired(step, string(DirectionOff), original)
-	onDesired, onErr := handler.Desired(step, string(DirectionOn), original)
-	offMatch := offErr == nil && handler.Equal(observed, offDesired)
-	onMatch := onErr == nil && handler.Equal(observed, onDesired)
-	if onErr != nil {
-		onMatch = !offMatch
+	defaultDesired, defaultErr := handler.Desired(step, string(DirectionDefault), original)
+	modifiedDesired, modifiedErr := handler.Desired(step, string(DirectionModified), original)
+	defaultMatch := defaultErr == nil && handler.Equal(observed, defaultDesired)
+	modifiedMatch := modifiedErr == nil && handler.Equal(observed, modifiedDesired)
+	if defaultErr != nil {
+		defaultMatch = !modifiedMatch
 	}
 	switch {
-	case offMatch && onMatch:
-		return string(SwitchOn)
-	case offMatch:
-		return string(SwitchOff)
-	case onMatch:
-		return string(SwitchOn)
+	case defaultMatch && modifiedMatch:
+		return string(SwitchDefault)
+	case modifiedMatch:
+		return string(SwitchModified)
+	case defaultMatch:
+		return string(SwitchDefault)
 	default:
 		return string(SwitchMixed)
 	}
 }
 
-// switchState derives the ON/OFF/MIXED/DRIFT position from live observation.
+// switchState derives the DEFAULT/MODIFIED/MIXED/DRIFT position from live
+// observation.
 func (e *Engine) switchState(ctx context.Context, switchID string) (SwitchState, error) {
 	sw := e.cfg.SwitchByID(switchID)
 	if sw == nil {
@@ -154,7 +160,7 @@ func (e *Engine) switchState(ctx context.Context, switchID string) (SwitchState,
 		return SwitchUnknown, nil
 	}
 
-	offMatches, onMatches, expectedMatches, expectedKnown := 0, 0, 0, 0
+	defaultMatches, modifiedMatches, expectedMatches, expectedKnown := 0, 0, 0, 0
 	for _, step := range wf.Steps {
 		handler, err := e.registry.Get(step.Action)
 		if err != nil {
@@ -168,18 +174,18 @@ func (e *Engine) switchState(ctx context.Context, switchID string) (SwitchState,
 			return SwitchMissing, nil
 		}
 		original := e.originalFor(sw.ID, wf.ID, step)
-		offDesired, offErr := handler.Desired(step, string(DirectionOff), original)
-		onDesired, onErr := handler.Desired(step, string(DirectionOn), original)
-		off := offErr == nil && handler.Equal(observed, offDesired)
-		on := onErr == nil && handler.Equal(observed, onDesired)
-		if onErr != nil {
-			on = !off
+		defaultDesired, defaultErr := handler.Desired(step, string(DirectionDefault), original)
+		modifiedDesired, modifiedErr := handler.Desired(step, string(DirectionModified), original)
+		defaultMatch := defaultErr == nil && handler.Equal(observed, defaultDesired)
+		modifiedMatch := modifiedErr == nil && handler.Equal(observed, modifiedDesired)
+		if defaultErr != nil {
+			defaultMatch = !modifiedMatch
 		}
-		if off {
-			offMatches++
+		if defaultMatch {
+			defaultMatches++
 		}
-		if on {
-			onMatches++
+		if modifiedMatch {
+			modifiedMatches++
 		}
 		if expected, ok := e.expectedFor(sw.ID, wf.ID, step, handler); ok {
 			expectedKnown++
@@ -189,16 +195,37 @@ func (e *Engine) switchState(ctx context.Context, switchID string) (SwitchState,
 		}
 	}
 
-	if offMatches == len(wf.Steps) {
-		return SwitchOff, nil
-	}
-	if onMatches == len(wf.Steps) {
-		if expectedKnown > 0 && expectedMatches == 0 {
+	// One-way buttons have no default baseline to drift from: they are simply
+	// ready (targets up) or already applied (targets down). Reporting DRIFT
+	// after a node is manually powered back on would misrepresent the button.
+	if !wf.OneWay && expectedKnown > 0 && expectedMatches == 0 {
+		if defaultMatches == len(wf.Steps) || modifiedMatches == len(wf.Steps) {
 			return SwitchDrift, nil
 		}
-		return SwitchOn, nil
+	}
+	if defaultMatches == len(wf.Steps) {
+		return SwitchDefault, nil
+	}
+	if modifiedMatches == len(wf.Steps) {
+		return SwitchModified, nil
 	}
 	return SwitchMixed, nil
+}
+
+// oneWayState maps a one-way workflow's internal position onto the action
+// vocabulary. One-way switches are buttons, so they never report
+// DEFAULT/MODIFIED to operators or JSON consumers.
+func oneWayState(state SwitchState) SwitchState {
+	switch state {
+	case SwitchDefault:
+		return SwitchReady
+	case SwitchModified:
+		return SwitchDown
+	case SwitchMixed, SwitchDrift:
+		return SwitchPartial
+	default:
+		return state
+	}
 }
 
 // legacyGlobalStatus preserves the Phase 1/2 Flux global status semantics.
@@ -290,9 +317,9 @@ func (e *Engine) fluxResources(ctx context.Context, switchID string) ([]Resource
 	case anyMissing:
 		return resources, GlobalStatusPartial, nil
 	case allSuspended:
-		return resources, GlobalStatusSuspended, nil
+		return resources, GlobalStatusModified, nil
 	case allMatchesOriginal && last != nil && last.Action == string(ActionRestore):
-		return resources, GlobalStatusRestored, nil
+		return resources, GlobalStatusDefault, nil
 	default:
 		return resources, GlobalStatusPartial, nil
 	}

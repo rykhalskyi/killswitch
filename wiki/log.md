@@ -29,3 +29,4 @@
 ## [2026-11-22] feature | add a scrollable raw journal view to TUI history
 ## [2026-11-22] fix | talos.shutdown no longer treats canceled/expired probes as a powered-off node; CLI timeout auto-extends for one-way workflows
 ## [2026-11-22] fix | status renders a per-switch UNKNOWN/error instead of failing the whole query; release version 0.3.5
+## [2026-11-29] ticket | T4 — default/modified switch positions

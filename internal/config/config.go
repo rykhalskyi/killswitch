@@ -30,9 +30,27 @@ const (
 	RequiresSuspended = "suspended"
 	RequiresActive    = "active"
 
+	DirectionDefault  = "default"
+	DirectionModified = "modified"
+
+	// Legacy direction names. They are accepted at config, CLI, and journal
+	// boundaries and translated to default/modified.
 	DirectionOn  = "on"
 	DirectionOff = "off"
 )
+
+// NormalizeDirection maps legacy direction/action names to the canonical
+// default/modified positions.
+func NormalizeDirection(direction string) string {
+	switch direction {
+	case DirectionOn, DirectionDefault, "restore":
+		return DirectionDefault
+	case DirectionOff, DirectionModified, "suspend":
+		return DirectionModified
+	default:
+		return direction
+	}
+}
 
 // Resource represents a single target resource.
 type Resource struct {
@@ -52,13 +70,21 @@ type FluxConfig struct {
 	Resources []Resource `yaml:"resources" json:"resources"`
 }
 
+// SwitchAliases are optional display-only names for the default and modified
+// positions. They are rendered by the TUI and never affect engine behavior.
+type SwitchAliases struct {
+	Default  string `yaml:"default,omitempty" json:"default,omitempty"`
+	Modified string `yaml:"modified,omitempty" json:"modified,omitempty"`
+}
+
 // Switch is the user-visible control.
 type Switch struct {
-	ID          string `yaml:"id" json:"id"`
-	Name        string `yaml:"name" json:"name"`
-	Description string `yaml:"description" json:"description"`
-	Icon        string `yaml:"icon,omitempty" json:"icon,omitempty"`
-	Workflow    string `yaml:"workflow" json:"workflow"`
+	ID          string        `yaml:"id" json:"id"`
+	Name        string        `yaml:"name" json:"name"`
+	Description string        `yaml:"description" json:"description"`
+	Icon        string        `yaml:"icon,omitempty" json:"icon,omitempty"`
+	Workflow    string        `yaml:"workflow" json:"workflow"`
+	Aliases     SwitchAliases `yaml:"aliases,omitempty" json:"aliases,omitempty"`
 }
 
 // Requires declares workflow prerequisites.
@@ -79,8 +105,12 @@ type Step struct {
 }
 
 type StepStates struct {
-	On  StateValues `yaml:"on" json:"on"`
-	Off StateValues `yaml:"off" json:"off"`
+	Default  StateValues `yaml:"default,omitempty" json:"default,omitempty"`
+	Modified StateValues `yaml:"modified,omitempty" json:"modified,omitempty"`
+
+	// Legacy keys, decoded only so old configs can be translated with a warning.
+	On  StateValues `yaml:"on,omitempty" json:"-"`
+	Off StateValues `yaml:"off,omitempty" json:"-"`
 }
 
 // Workflow is an ordered list of steps.
@@ -108,6 +138,7 @@ type Config struct {
 	Switches  []Switch             `yaml:"switches" json:"switches"`
 	Workflows map[string]*Workflow `yaml:"-" json:"workflows"`
 	Flux      FluxConfig           `yaml:"flux" json:"flux"`
+	Warnings  []string             `yaml:"-" json:"-"`
 }
 
 // Load reads a config directory or a switches.yaml file.
@@ -200,10 +231,29 @@ func configBase(path string) (string, string, error) {
 	return "", "", errors.New("legacy config format detected: Phase 3 requires switches.yaml plus workflows/*.yaml")
 }
 
-// Normalize synthesizes the built-in flux workflow for programmatic configs.
+// Normalize translates legacy state keys, trims display aliases, and
+// synthesizes the built-in flux workflow for programmatic configs.
 func (c *Config) Normalize() {
 	if c.Workflows == nil {
 		c.Workflows = make(map[string]*Workflow)
+	}
+	for i := range c.Switches {
+		c.Switches[i].Aliases.Default = strings.TrimSpace(c.Switches[i].Aliases.Default)
+		c.Switches[i].Aliases.Modified = strings.TrimSpace(c.Switches[i].Aliases.Modified)
+	}
+	for id, wf := range c.Workflows {
+		for i := range wf.Steps {
+			if wf.Steps[i].States.Default == nil && wf.Steps[i].States.On != nil {
+				wf.Steps[i].States.Default = wf.Steps[i].States.On
+				c.Warnings = append(c.Warnings, fmt.Sprintf("workflow %q step %q: states.on is deprecated; use states.default", id, wf.Steps[i].ID))
+			}
+			if wf.Steps[i].States.Modified == nil && wf.Steps[i].States.Off != nil {
+				wf.Steps[i].States.Modified = wf.Steps[i].States.Off
+				c.Warnings = append(c.Warnings, fmt.Sprintf("workflow %q step %q: states.off is deprecated; use states.modified", id, wf.Steps[i].ID))
+			}
+			wf.Steps[i].States.On = nil
+			wf.Steps[i].States.Off = nil
+		}
 	}
 	if len(c.Workflows) > 0 || len(c.Flux.Resources) == 0 {
 		return
@@ -239,8 +289,8 @@ func fluxWorkflow(resources []Resource) *Workflow {
 			Action: ActionFluxSuspend,
 			Target: res,
 			States: StepStates{
-				Off: StateValues{"suspend": true},
-				On:  StateValues{"restore": "previous", "default": false},
+				Modified: StateValues{"suspend": true},
+				Default:  StateValues{"restore": "previous", "default": false},
 			},
 		})
 	}
@@ -337,8 +387,26 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("duplicate switch id %q", sw.ID)
 		}
 		switchIDs[sw.ID] = true
-		if _, ok := c.Workflows[sw.Workflow]; !ok {
+		wf, ok := c.Workflows[sw.Workflow]
+		if !ok {
 			return fmt.Errorf("switch %q references unknown workflow %q", sw.ID, sw.Workflow)
+		}
+		for name, alias := range map[string]string{
+			"aliases.default":  sw.Aliases.Default,
+			"aliases.modified": sw.Aliases.Modified,
+		} {
+			if alias == "" {
+				continue
+			}
+			if strings.TrimSpace(alias) == "" {
+				return fmt.Errorf("switch %q %s cannot be blank", sw.ID, name)
+			}
+			if strings.ContainsAny(alias, "\n\r\t") {
+				return fmt.Errorf("switch %q %s must be a single-line label", sw.ID, name)
+			}
+		}
+		if wf.OneWay && (sw.Aliases.Default != "" || sw.Aliases.Modified != "") {
+			return fmt.Errorf("switch %q is one-way and cannot declare default/modified aliases", sw.ID)
 		}
 	}
 
@@ -368,6 +436,12 @@ func (c *Config) Validate() error {
 			stepIDs[step.ID] = true
 			if step.Timeout < 0 {
 				return fmt.Errorf("workflow %q step %q timeout cannot be negative", id, step.ID)
+			}
+			if step.States.Default != nil && step.States.On != nil {
+				return fmt.Errorf("workflow %q step %q declares both states.default and legacy states.on", id, step.ID)
+			}
+			if step.States.Modified != nil && step.States.Off != nil {
+				return fmt.Errorf("workflow %q step %q declares both states.modified and legacy states.off", id, step.ID)
 			}
 			if err := c.validateStep(id, step); err != nil {
 				return err

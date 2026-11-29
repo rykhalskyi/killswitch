@@ -11,6 +11,7 @@ var (
 	green       = lipgloss.Color("#10B981")
 	red         = lipgloss.Color("#EF4444")
 	yellow      = lipgloss.Color("#F59E0B")
+	orange      = lipgloss.Color("#F97316")
 	cyan        = lipgloss.Color("#22D3EE")
 
 	bannerStyle = lipgloss.NewStyle().
@@ -60,13 +61,17 @@ var (
 	dimStyle = lipgloss.NewStyle().
 			Foreground(muted)
 
-	onStyle = lipgloss.NewStyle().
-		Bold(true).
-		Foreground(green)
-
-	offStyle = lipgloss.NewStyle().
+	defaultStyle = lipgloss.NewStyle().
 			Bold(true).
-			Foreground(red)
+			Foreground(green)
+
+	modifiedStyle = lipgloss.NewStyle().
+			Bold(true).
+			Foreground(orange)
+
+	// Deprecated aliases retained for existing call sites.
+	onStyle  = defaultStyle
+	offStyle = modifiedStyle
 
 	mixedStyle = lipgloss.NewStyle().
 			Bold(true).

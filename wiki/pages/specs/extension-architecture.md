@@ -64,21 +64,21 @@ steps:
     action: kubernetes.scale
     target: {kind: Deployment, namespace: media, name: jellyfin}
     states:
-      off: {replicas: 0}
-      on:  {restore: previous}
+      modified: {replicas: 0}
+      default:  {restore: previous}
 
   - id: sonarr
     action: kubernetes.scale
     target: {kind: Deployment, namespace: media, name: sonarr}
     states:
-      off: {replicas: 0}
-      on:  {restore: previous}
+      modified: {replicas: 0}
+      default:  {restore: previous}
 ```
 
-- `steps` are executed in order for ON and in reverse order for OFF.
-- `states.on.restore: previous` restores the original captured on the last ON→OFF transition.
-- `states.on.replicas: N` / `states.off.replicas: N` set a fixed desired state instead of restoring.
-- Switch ON is the operational default; OFF is the non-default state where capture happens.
+- `steps` are executed in order for DEFAULT and in reverse order for MODIFIED.
+- `states.default.restore: previous` restores the original captured on the last DEFAULT→MODIFIED transition.
+- `states.default.replicas: N` / `states.modified.replicas: N` set a fixed desired state instead of restoring.
+- DEFAULT is the git/Flux baseline (which may be active or inactive); MODIFIED is the applied override where capture happens.
 
 ## Handler contract
 
@@ -87,11 +87,11 @@ Actions are Go capabilities referenced by name. They are not configured in YAML 
 ```
 Validate(step) error
 Observe(ctx, step) (Observed, error)              // live state for display + conflict checks
-Capture(ctx, step) (Original, error)              // only on ON→OFF (or first OFF)
+Capture(ctx, step) (Original, error)              // only on DEFAULT→MODIFIED (or first MODIFIED)
 Plan(ctx, step, observed, original) (Item, error) // dry-run, desired state, conflicts
 Apply(ctx, item) (Observed, error)
 Verify(ctx, item) error                           // optional; ErrUnverifiable allowed
-Restore(ctx, item, original) (Observed, error)    // for ON
+Restore(ctx, item, original) (Observed, error)    // for DEFAULT
 ```
 
 Every step result is journaled as intent (before apply) and result (after read-back), keyed by workflow, step, and target. `Verify` failing leaves the switch non-clean.
@@ -112,7 +112,7 @@ Every step result is journaled as intent (before apply) and result (after read-b
 
 ## State model
 
-- **Switch state** is derived from live observation of every step, not from the last journal entry: `ON`, `OFF`, `MIXED`, `DRIFT`, `MISSING`, `UNKNOWN`. This preserves the T2 lesson that journal-only state cannot detect out-of-band change.
+- **Switch state** is derived from live observation of every step, not from the last journal entry: `DEFAULT`, `MODIFIED`, `MIXED`, `DRIFT`, `MISSING`, `UNKNOWN`. This preserves the T2 lesson that journal-only state cannot detect out-of-band change.
 - **Original state** comes from the journal and is typed per action (`bool`, `int`, node mode, script marker), replacing `OriginalSuspended map[string]bool`.
 - **Expected state** for conflict detection is derived from the last successful transition plus recorded originals, as in Phase 2, generalized per step.
 - **Operation** = one switch transition. Recovery resumes the unfinished steps of that transition in the same direction; restoring the opposite direction undoes only touched steps.
@@ -134,11 +134,11 @@ Resolved decisions: [D-12…D-17](../../decisions.md).
 | Config layering | Separate `switches.yaml` + `workflows/*.yaml`, loaded from a config dir; cross-reference validation | more files and validation |
 | Config compatibility | Require the layered format; no legacy `flux.resources` synthesis (no user configs exist yet) | a config rewrite when adopting T3 |
 | Switch state | Hybrid: live observation for display, journaled originals for expected/restore | handlers must implement `Observe` |
-| Capture timing | Capture only on ON→OFF; never overwrite an existing capture; `--recapture` to reset intentionally | stale original if infra changes while OFF |
-| Missing original on ON | Refuse with exit 4 unless `states.on.default` is configured | first-run restores may need a default |
+| Capture timing | Capture only on DEFAULT→MODIFIED; never overwrite an existing capture; `--recapture` to reset intentionally | stale original if infra changes while MODIFIED |
+| Missing original on DEFAULT | Refuse with exit 4 unless `states.default.default` is configured | first-run restores may need a default |
 | Resume/partial failure | Resume unfinished steps; never recapture | manual follow-up on partial failure |
 | Mid-workflow failure | Stop by default; per-workflow `on_error: rollback` opt-in | rollback must itself be journaled and resumable |
-| Prerequisites | One-way interlock: turning a dependent OFF auto-satisfies the prerequisite; toggling the prerequisite never cascades into dependents | prerequisite changes have global effect, so they must stay explicit; always previewed |
+| Prerequisites | One-way interlock: turning a dependent MODIFIED auto-satisfies the prerequisite; toggling the prerequisite never cascades into dependents | prerequisite changes have global effect, so they must stay explicit; always previewed |
 | Cascade failure | Continue the prerequisite transition; Flux reconciles dependents; journal the failure and surface MIXED/DRIFT | assumes the dependent's target state is represented in Git/Flux |
 | Irreversible actions | Require `reversible: false`; `script.run` also needs `undo` to be restorable | some actions can never be restored |
 | Verification | Optional `Verify`; unverifiable steps render `UNVERIFIED` | not all infrastructure is observable |
@@ -151,16 +151,16 @@ Resolved decisions: [D-12…D-17](../../decisions.md).
 
 `requires` is declared on the workflow (`requires: {flux: suspended|active|any}`) and creates a switch-level interlock.
 
-Turning a dependent OFF:
+Turning a dependent MODIFIED:
 
-- A dependent switch may be OFF (non-default state) only while the prerequisite switch is in the required state (`flux: suspended` means the Flux switch is OFF).
-- Turning the dependent OFF first transitions the prerequisite if needed, journaling it in the same operation, then runs the dependent's steps.
-- Prerequisites are not auto-reverted: turning the dependent back ON leaves Flux as-is.
+- A dependent switch may be MODIFIED only while the prerequisite switch is in the required state (`flux: suspended` means the Flux switch is MODIFIED).
+- Turning the dependent MODIFIED first transitions the prerequisite if needed, journaling it in the same operation, then runs the dependent's steps.
+- Prerequisites are not auto-reverted: returning the dependent to DEFAULT leaves Flux as-is.
 
 Toggling the prerequisite:
 
-- Turning Flux ON never modifies dependent switches. Flux reconciliation is the source of truth: dependents that killswitch scaled down are reconciled back to their Git-defined state, and dependents that were never touched are left alone.
-- A dependent is never scaled down as a side effect of resuming Flux, because doing so would clobber unrelated workloads.
+- Returning Flux to DEFAULT never modifies dependent switches. Flux reconciliation is the source of truth: dependents that killswitch scaled down are reconciled back to their Git-defined state, and dependents that were never touched are left alone.
+- A dependent is never scaled down as a side effect of returning Flux to DEFAULT, because doing so would clobber unrelated workloads.
 - If the prerequisite transition fails, the operation aborts.
 
 Shared rules:
@@ -172,7 +172,7 @@ Shared rules:
 
 ## Phased delivery
 
-- **Phase 3** — adopt the layered config and canonical states schema; introduce the handler registry and typed originals/journal v2; implement `kubernetes.scale`; port Flux to `flux.suspend`/`flux.resume`; implement the one-way Flux dependency interlock (dependent OFF suspends Flux; toggling Flux leaves dependents alone); stop on the first failed primary step. Multi-step workflows allowed sequentially; the `on_error: rollback` policy, generic `depends_on`, and multi-switch ordering land in Phase 6.
+- **Phase 3** — adopt the layered config and canonical states schema; introduce the handler registry and typed originals/journal v2; implement `kubernetes.scale`; port Flux to `flux.suspend`/`flux.resume`; implement the one-way Flux dependency interlock (dependent MODIFIED suspends Flux; toggling Flux leaves dependents alone); stop on the first failed primary step. Multi-step workflows allowed sequentially; the `on_error: rollback` policy, generic `depends_on`, and multi-switch ordering land in Phase 6.
 - **Phase 4** — node handlers (cordon/drain/reboot) and SSH/WoL transport.
 - **Phase 5** — `network.policy` and `script.run` with explicit `undo` and a script trust model.
 - **Phase 6** — orchestration: `depends_on`, multi-switch prerequisite ordering, rollback policies, richer resume.

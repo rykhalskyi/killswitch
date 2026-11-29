@@ -4,22 +4,34 @@ switches:
     description: Suspend or resume Flux reconciliation
     icon: ⭐
     workflow: flux
+    aliases:
+      default: active
+      modified: suspended
 
   - id: navidrome
     name: Navidrome
     description: Scale the Navidrome music server to zero (auto-suspends Flux)
     workflow: navidrome
+    aliases:
+      default: on
+      modified: off
 
   - id: pullini
     name: Pullini
     description: Scale Pullini to zero (auto-suspends Flux)
     workflow: pullini
+    aliases:
+      default: on
+      modified: off
 
   - id: cloudflared
     name: Cloudflared
     description: Scale Cloudflared to zero and close the tunnel (auto-suspends Flux)
     icon: 🌐
     workflow: cloudflared
+    aliases:
+      default: on
+      modified: off
 
   - id: cluster-shutdown
     name: Cluster Shutdown

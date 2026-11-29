@@ -198,8 +198,8 @@ func TestExtractSwitchID(t *testing.T) {
 	}
 }
 
-func TestParseOnOffCommands(t *testing.T) {
-	for _, cmd := range []string{"on", "off", "validate"} {
+func TestParseSwitchDirectionCommands(t *testing.T) {
+	for _, cmd := range []string{"default", "modified", "on", "off", "validate"} {
 		parsed, args := parseCommand([]string{"killswitch", "media", cmd, "--dry-run"})
 		if parsed != cmd {
 			t.Fatalf("parseCommand cmd = %q, want %q", parsed, cmd)

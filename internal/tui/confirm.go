@@ -70,7 +70,7 @@ func (m Model) renderPlanning(bodyHeight int) string {
 }
 
 func (m Model) renderProgress(bodyHeight int) string {
-	action := strings.ToUpper(string(m.pendingAction))
+	action := strings.ToUpper(string(m.pendingDirection()))
 	if action == "" {
 		action = "SWITCH"
 	}
@@ -110,13 +110,18 @@ func (m Model) renderConfirm(bodyHeight int) string {
 	}
 
 	sw := m.selectedSwitch()
-	current, target := "ON", "OFF"
-	if m.pendingAction == engine.ActionRestore || m.pendingDir == engine.DirectionOn {
-		current, target = "OFF", "ON"
+	if m.pendingSwitch != "" {
+		sw = m.switchDefByID(m.pendingSwitch)
+	}
+	current := sw.positionText(engine.SwitchDefault)
+	target := sw.positionText(engine.SwitchModified)
+	dir := m.pendingDirection()
+	if dir == engine.DirectionDefault {
+		current, target = target, current
 	}
 	title := "CONFIRM SWITCH CHANGE"
 	transition := sw.name + ": " + current + " → " + target
-	actionLabel := string(m.pendingAction)
+	actionLabel := string(dir)
 	if sw.oneWay {
 		title = "CONFIRM SHUTDOWN"
 		transition = sw.name + ": press → SHUT DOWN"

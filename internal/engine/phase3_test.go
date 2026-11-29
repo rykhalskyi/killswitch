@@ -108,6 +108,54 @@ func newScaleEngine(t *testing.T, cfg *config.Config, scale *fakeScaleClient) (*
 	return eng, fluxClient
 }
 
+func defaultOffConfig() *config.Config {
+	return &config.Config{
+		Switches: []config.Switch{
+			{ID: "dormant", Name: "Dormant service", Workflow: "dormant"},
+		},
+		Workflows: map[string]*config.Workflow{
+			"dormant": {
+				ID:   "dormant",
+				Name: "Dormant",
+				Steps: []config.Step{
+					{
+						ID: "dormant", Action: config.ActionKubeScale,
+						Target: config.Resource{Kind: config.KindDeployment, Namespace: "apps", Name: "dormant"},
+						States: config.StepStates{
+							Default:  config.StateValues{"restore": "previous", "default": 0},
+							Modified: config.StateValues{"replicas": 2},
+						},
+					},
+				},
+			},
+		},
+	}
+}
+
+func TestDefaultCanBeOffAndModifiedEnables(t *testing.T) {
+	scale := newFakeScaleClient()
+	scale.replicas["Deployment/apps/dormant"] = 0
+	eng, _ := newScaleEngine(t, defaultOffConfig(), scale)
+	ctx := context.Background()
+
+	if _, err := eng.ExecuteSwitch(ctx, "dormant", DirectionModified, false, nil); err != nil {
+		t.Fatalf("modified failed: %v", err)
+	}
+	if got := scale.replicas["Deployment/apps/dormant"]; got != 2 {
+		t.Fatalf("modified replicas = %d, want 2", got)
+	}
+	if got, ok := journal.IntValue(eng.State().OriginalValues["dormant/dormant"].Value); !ok || got != 0 {
+		t.Fatalf("captured original = %v, want 0", eng.State().OriginalValues["dormant/dormant"].Value)
+	}
+
+	if _, err := eng.ExecuteSwitch(ctx, "dormant", DirectionDefault, false, nil); err != nil {
+		t.Fatalf("default failed: %v", err)
+	}
+	if got := scale.replicas["Deployment/apps/dormant"]; got != 0 {
+		t.Fatalf("default replicas = %d, want restored 0", got)
+	}
+}
+
 func TestPhase3ScaleOffCapturesAndOnRestores(t *testing.T) {
 	scale := newFakeScaleClient()
 	scale.replicas["Deployment/media/jellyfin"] = 3

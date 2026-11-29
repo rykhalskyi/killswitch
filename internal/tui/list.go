@@ -79,15 +79,34 @@ func (m Model) renderList(bodyHeight int) string {
 }
 
 type switchState struct {
-	label string
-	style lipgloss.Style
-	on    bool
-	known bool
+	label    string
+	style    lipgloss.Style
+	modified bool
+	known    bool
 }
 
-// switchState is the switch position itself: ON while reconciliation is
-// active, OFF only when every reachable target is fully frozen.
-func (m Model) switchState() switchState {
+// positionText returns the configured alias for a position, falling back to
+// the canonical DEFAULT/MODIFIED label.
+func (d switchDef) positionText(pos engine.SwitchState) string {
+	switch pos {
+	case engine.SwitchDefault:
+		if d.defaultAlias != "" {
+			return d.defaultAlias
+		}
+		return "DEFAULT"
+	case engine.SwitchModified:
+		if d.modifiedAlias != "" {
+			return d.modifiedAlias
+		}
+		return "MODIFIED"
+	default:
+		return string(pos)
+	}
+}
+
+// switchState is the Flux switch position itself, derived from the aggregate
+// Flux resource status.
+func (m Model) switchState(def switchDef) switchState {
 	if m.status == nil || len(m.status.Resources) == 0 {
 		return switchState{label: "… LOADING", style: dimStyle}
 	}
@@ -107,9 +126,9 @@ func (m Model) switchState() switchState {
 		return switchState{label: "? UNKNOWN", style: dimStyle}
 	}
 	if suspended == existing {
-		return switchState{label: "○ OFF", style: offStyle, known: true}
+		return switchState{label: "○ " + def.positionText(engine.SwitchModified), style: modifiedStyle, modified: true, known: true}
 	}
-	return switchState{label: "● ON", style: onStyle, on: true, known: true}
+	return switchState{label: "● " + def.positionText(engine.SwitchDefault), style: defaultStyle, known: true}
 }
 
 // clusterState is the observed condition of the Flux resources. It is shown
@@ -140,11 +159,11 @@ func (m Model) clusterState() (string, lipgloss.Style) {
 	case existing == 0 || missing > 0:
 		return "MISSING", errorStyle
 	case suspended == existing:
-		return "SUSPENDED", offStyle
+		return "SUSPENDED", modifiedStyle
 	case suspended == 0 && drifted:
 		return "DRIFT", mixedStyle
 	case suspended == 0:
-		return "RESTORED", onStyle
+		return "RESTORED", defaultStyle
 	default:
 		return "MIXED", mixedStyle
 	}
@@ -169,15 +188,15 @@ func (m Model) nextTransition() (string, engine.Direction, bool) {
 		if m.status == nil {
 			return "", "", false
 		}
-		return def.id, engine.DirectionOff, true
+		return def.id, engine.DirectionModified, true
 	}
 	st := m.switchStateAt(idx)
 	if !st.known {
 		return "", "", false
 	}
-	dir := engine.DirectionOn
-	if st.on {
-		dir = engine.DirectionOff
+	dir := engine.DirectionModified
+	if st.modified {
+		dir = engine.DirectionDefault
 	}
 	return def.id, dir, true
 }
@@ -206,30 +225,28 @@ func (m Model) switchStateAt(idx int) switchState {
 			if def.oneWay {
 				return mapOneWayState(st.State)
 			}
-			return mapSwitchState(st.State)
+			return mapSwitchState(st.State, def)
 		}
 	}
 	if def.oneWay {
 		return switchState{label: "? UNKNOWN", style: dimStyle}
 	}
 	if def.id == m.fluxSwitchID() && len(m.status.Resources) > 0 {
-		return m.switchState()
+		return m.switchState(def)
 	}
 	return switchState{label: "? UNKNOWN", style: dimStyle}
 }
 
-// mapOneWayState describes a button-style switch: it has no ON/OFF position,
-// only whether its targets are still operational or already shut down.
+// mapOneWayState describes a button-style switch: it has no two-position
+// DEFAULT/MODIFIED toggle, only whether its targets are operational or down.
 func mapOneWayState(st engine.SwitchState) switchState {
 	switch st {
-	case engine.SwitchOn:
+	case engine.SwitchReady:
 		return switchState{label: "▶ SHUTDOWN", style: actionStyle, known: true}
-	case engine.SwitchOff:
-		return switchState{label: "○ DOWN", style: offStyle, known: true}
-	case engine.SwitchMixed:
+	case engine.SwitchDown:
+		return switchState{label: "○ DOWN", style: modifiedStyle, known: true}
+	case engine.SwitchPartial:
 		return switchState{label: "◐ PARTIAL", style: mixedStyle, known: true}
-	case engine.SwitchDrift:
-		return switchState{label: "⚠ DRIFT", style: mixedStyle, known: true}
 	case engine.SwitchMissing:
 		return switchState{label: "✕ MISSING", style: errorStyle, known: true}
 	default:
@@ -237,12 +254,12 @@ func mapOneWayState(st engine.SwitchState) switchState {
 	}
 }
 
-func mapSwitchState(st engine.SwitchState) switchState {
+func mapSwitchState(st engine.SwitchState, def switchDef) switchState {
 	switch st {
-	case engine.SwitchOn:
-		return switchState{label: "● ON", style: onStyle, on: true, known: true}
-	case engine.SwitchOff:
-		return switchState{label: "○ OFF", style: offStyle, known: true}
+	case engine.SwitchDefault:
+		return switchState{label: "● " + def.positionText(engine.SwitchDefault), style: defaultStyle, known: true}
+	case engine.SwitchModified:
+		return switchState{label: "○ " + def.positionText(engine.SwitchModified), style: modifiedStyle, modified: true, known: true}
 	case engine.SwitchMixed:
 		return switchState{label: "◐ MIXED", style: mixedStyle, known: true}
 	case engine.SwitchDrift:

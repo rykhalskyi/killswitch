@@ -12,11 +12,12 @@ import (
 	"github.com/rykhalskyi/killswitch/internal/state"
 )
 
-// orderedSteps returns steps in ON order and reversed for OFF. One-way
-// workflows have no ON side, so their buttons always run in declared order.
+// orderedSteps returns steps in DEFAULT order and reversed for MODIFIED.
+// One-way workflows have no DEFAULT side, so their buttons always run in
+// declared order.
 func orderedSteps(wf *config.Workflow, dir Direction) []config.Step {
 	steps := append([]config.Step(nil), wf.Steps...)
-	if dir == DirectionOff && !wf.OneWay {
+	if dir == DirectionModified && !wf.OneWay {
 		for i, j := 0, len(steps)-1; i < j; i, j = i+1, j-1 {
 			steps[i], steps[j] = steps[j], steps[i]
 		}
@@ -42,8 +43,8 @@ func (e *Engine) BuildSwitchPlan(ctx context.Context, switchID string, dir Direc
 	if wf == nil {
 		return nil, fmt.Errorf("switch %q references unknown workflow %q", switchID, sw.Workflow)
 	}
-	if wf.OneWay && dir != DirectionOff {
-		return nil, fmt.Errorf("switch %q is one-way; only the OFF transition is supported", switchID)
+	if wf.OneWay && dir != DirectionModified {
+		return nil, fmt.Errorf("switch %q is one-way; only the MODIFIED transition is supported", switchID)
 	}
 
 	plan := &Plan{
@@ -75,17 +76,17 @@ func (e *Engine) addSwitchSegment(ctx context.Context, plan *Plan, sw *config.Sw
 	seen[key] = true
 
 	fluxID := e.FluxSwitchID()
-	// Prerequisites are enforced when a dependent enters its non-default (OFF)
-	// state: scaling a Flux-managed workload down must suspend Flux first or
-	// reconciliation immediately brings it back.
-	if dir == DirectionOff && wf.Requires.Flux != "" && wf.Requires.Flux != config.RequiresAny && fluxID != "" && fluxID != sw.ID {
-		reqDir := DirectionOff
+	// Prerequisites are enforced when a dependent enters MODIFIED: applying an
+	// override to a Flux-managed workload must put Flux in the required
+	// position first or reconciliation immediately reverts it.
+	if dir == DirectionModified && wf.Requires.Flux != "" && wf.Requires.Flux != config.RequiresAny && fluxID != "" && fluxID != sw.ID {
+		reqDir := DirectionModified
 		if wf.Requires.Flux == config.RequiresActive {
-			reqDir = DirectionOn
+			reqDir = DirectionDefault
 		}
 		stateNow, _ := e.switchState(ctx, fluxID)
-		need := (wf.Requires.Flux == config.RequiresSuspended && stateNow != SwitchOff) ||
-			(wf.Requires.Flux == config.RequiresActive && stateNow != SwitchOn)
+		need := (wf.Requires.Flux == config.RequiresSuspended && stateNow != SwitchModified) ||
+			(wf.Requires.Flux == config.RequiresActive && stateNow != SwitchDefault)
 		if need {
 			reqSw := e.cfg.SwitchByID(fluxID)
 			reqWf := e.cfg.Workflows[reqSw.Workflow]
@@ -248,9 +249,9 @@ func (e *Engine) expectedFor(switchID, workflowID string, step config.Step, hand
 	if last.Switch != "" && last.Switch != switchID {
 		return nil, false
 	}
-	lastDir := DirectionOn
-	if last.Direction == string(DirectionOff) || last.Action == string(ActionSuspend) {
-		lastDir = DirectionOff
+	lastDir := DirectionDefault
+	if config.NormalizeDirection(last.Direction) == config.DirectionModified || last.Action == string(ActionSuspend) {
+		lastDir = DirectionModified
 	}
 	original := e.originalFor(switchID, workflowID, step)
 	expected, err := handler.Desired(step, string(lastDir), original)
@@ -279,7 +280,7 @@ func (e *Engine) stepTouched(step config.Step, sk string, dir Direction) bool {
 		return true
 	}
 	if ss, ok := active.StepStates[sk]; ok {
-		if dir == DirectionOff && ss.Phase == state.PhaseOK {
+		if dir == DirectionModified && ss.Phase == state.PhaseOK {
 			return false
 		}
 		return true
@@ -288,7 +289,7 @@ func (e *Engine) stepTouched(step config.Step, sk string, dir Direction) bool {
 	if !ok {
 		return false
 	}
-	if dir == DirectionOff && rs.Phase == state.PhaseOK {
+	if dir == DirectionModified && rs.Phase == state.PhaseOK {
 		return false
 	}
 	return true

@@ -39,10 +39,14 @@ func Main(args []string) int {
 	switch cmd {
 	case "status":
 		return handleStatus(cmdArgs)
+	case "default":
+		return handleSwitch(cmdArgs, engine.DirectionDefault)
+	case "modified":
+		return handleSwitch(cmdArgs, engine.DirectionModified)
 	case "on":
-		return handleSwitch(cmdArgs, engine.DirectionOn)
+		return handleSwitch(cmdArgs, engine.DirectionDefault)
 	case "off":
-		return handleSwitch(cmdArgs, engine.DirectionOff)
+		return handleSwitch(cmdArgs, engine.DirectionModified)
 	case "suspend":
 		return handleSuspend(cmdArgs)
 	case "restore":
@@ -69,6 +73,8 @@ func Main(args []string) int {
 func parseCommand(args []string) (string, []string) {
 	known := map[string]bool{
 		"status":   true,
+		"default":  true,
+		"modified": true,
 		"on":       true,
 		"off":      true,
 		"suspend":  true,
@@ -121,14 +127,16 @@ func printUsage() {
 
 Usage:
   killswitch <command> [flags]
-  killswitch <switch-id> on|off [flags]
+  killswitch <switch-id> default|modified [flags]
 
 Commands:
   status    Show switch and cluster status
-  on        Turn a switch ON (default operational state)
-  off       Turn a switch OFF (capture originals and apply non-default state)
-  suspend   Alias for "flux off"
-  restore   Alias for "flux on"
+  default   Return a switch to its git/Flux default (restore originals)
+  modified  Apply the switch override (capture originals)
+  on        Alias for "default"
+  off       Alias for "modified"
+  suspend   Alias for "flux modified"
+  restore   Alias for "flux default"
   validate  Validate switches.yaml and workflows
   history   Show journaled operation history
   tui       Interactive terminal interface
@@ -144,8 +152,8 @@ Global Flags:
 
 Examples:
   killswitch status
-  killswitch media off --dry-run
-  killswitch media on --yes
+  killswitch media modified --dry-run
+  killswitch media default --yes
   killswitch suspend --yes
   killswitch restore --force
   killswitch history --switch media --limit 5
@@ -171,6 +179,15 @@ func registerCommonFlags(fs *flag.FlagSet) *commonFlags {
 	fs.StringVar(&cf.stateDir, "state-dir", "", "State directory")
 	fs.StringVar(&cf.logLevel, "log-level", "info", "Log level (debug, info, warn, error)")
 	return cf
+}
+
+func printConfigWarnings(cfg *config.Config) {
+	if cfg == nil {
+		return
+	}
+	for _, warning := range cfg.Warnings {
+		fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
+	}
 }
 
 func setupLogger(levelStr string) *slog.Logger {
@@ -231,6 +248,7 @@ func initEngine(cf *commonFlags, logger *slog.Logger) (*engine.Engine, context.C
 		fmt.Fprintf(os.Stderr, "Config error: %v\n", err)
 		return nil, nil, engine.ExitConfigOrConnection
 	}
+	printConfigWarnings(cfg)
 
 	client, activeCtx, err := flux.NewClient(cf.kubeconfig, cf.context)
 	if err != nil {
@@ -299,6 +317,7 @@ func handleValidate(args []string) int {
 		fmt.Fprintf(os.Stderr, "Config error: %v\n", err)
 		return engine.ExitConfigOrConnection
 	}
+	printConfigWarnings(cfg)
 	fmt.Printf("Configuration valid: %d switch(es), %d workflow(s) loaded from %s\n", len(cfg.Switches), len(cfg.Workflows), cfgPath)
 	return engine.ExitSuccess
 }

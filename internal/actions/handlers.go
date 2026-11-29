@@ -84,25 +84,25 @@ func (h *FluxHandler) Capture(ctx context.Context, step config.Step) (any, error
 }
 
 func (h *FluxHandler) Desired(step config.Step, direction string, original any) (any, error) {
-	if direction == config.DirectionOn {
-		if restore, _ := step.States.On.StringValue("restore"); restore == "previous" {
+	if config.NormalizeDirection(direction) == config.DirectionDefault {
+		if restore, _ := step.States.Default.StringValue("restore"); restore == "previous" {
 			if original == nil {
-				if def, ok := Bool(step.States.On["default"]); ok {
+				if def, ok := Bool(step.States.Default["default"]); ok {
 					return def, nil
 				}
 				return nil, ErrMissingOriginal
 			}
 			return original, nil
 		}
-		if v, ok := Bool(step.States.On["suspend"]); ok {
+		if v, ok := Bool(step.States.Default["suspend"]); ok {
 			return v, nil
 		}
-		if def, ok := Bool(step.States.On["default"]); ok {
+		if def, ok := Bool(step.States.Default["default"]); ok {
 			return def, nil
 		}
 		return false, nil
 	}
-	if v, ok := Bool(step.States.Off["suspend"]); ok {
+	if v, ok := Bool(step.States.Modified["suspend"]); ok {
 		return v, nil
 	}
 	return true, nil
@@ -174,28 +174,28 @@ func (h *ScaleHandler) Capture(ctx context.Context, step config.Step) (any, erro
 }
 
 func (h *ScaleHandler) Desired(step config.Step, direction string, original any) (any, error) {
-	if direction == config.DirectionOn {
-		if restore, _ := step.States.On.StringValue("restore"); restore == "previous" {
+	if config.NormalizeDirection(direction) == config.DirectionDefault {
+		if restore, _ := step.States.Default.StringValue("restore"); restore == "previous" {
 			if original == nil {
-				if def, ok := Int(step.States.On["default"]); ok {
+				if def, ok := Int(step.States.Default["default"]); ok {
 					return def, nil
 				}
 				return nil, ErrMissingOriginal
 			}
 			return original, nil
 		}
-		if v, ok := Int(step.States.On["replicas"]); ok {
+		if v, ok := Int(step.States.Default["replicas"]); ok {
 			return v, nil
 		}
-		if def, ok := Int(step.States.On["default"]); ok {
+		if def, ok := Int(step.States.Default["default"]); ok {
 			return def, nil
 		}
 		return nil, ErrMissingOriginal
 	}
-	if v, ok := Int(step.States.Off["replicas"]); ok {
+	if v, ok := Int(step.States.Modified["replicas"]); ok {
 		return v, nil
 	}
-	if def, ok := Int(step.States.Off["default"]); ok {
+	if def, ok := Int(step.States.Modified["default"]); ok {
 		return def, nil
 	}
 	return 0, nil
