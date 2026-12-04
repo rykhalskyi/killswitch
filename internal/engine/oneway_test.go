@@ -138,6 +138,41 @@ func TestOneWayDoesNotDriftWhenNodesReturn(t *testing.T) {
 	}
 }
 
+func TestOneWayRerunAfterPowerOnDoesNotRequireForce(t *testing.T) {
+	handler := &recordingTalosHandler{up: map[string]bool{
+		"192.168.2.235": true,
+		"192.168.2.234": true,
+		"192.168.2.233": true,
+	}}
+	eng := New(oneWayConfig(), nil, t.TempDir(), "test", nil)
+	eng.SetTalosHandler(handler)
+	ctx := context.Background()
+	if err := eng.Init(ctx); err != nil {
+		t.Fatalf("Init failed: %v", err)
+	}
+	t.Cleanup(func() { _ = eng.Close() })
+
+	if _, err := eng.ExecuteSwitch(ctx, "cluster-shutdown", DirectionModified, false, nil); err != nil {
+		t.Fatalf("first shutdown failed: %v", err)
+	}
+
+	// Nodes are manually powered back on. Pressing the one-way button again is
+	// a normal reset, so the plan must not demand --force.
+	for name := range handler.up {
+		handler.up[name] = true
+	}
+	plan, err := eng.BuildSwitchPlan(ctx, "cluster-shutdown", DirectionModified)
+	if err != nil {
+		t.Fatalf("BuildSwitchPlan failed: %v", err)
+	}
+	if len(plan.Conflicts) != 0 {
+		t.Fatalf("rerun plan has %d conflicts, want 0: %+v", len(plan.Conflicts), plan.Conflicts)
+	}
+	if _, err := eng.ExecuteSwitch(ctx, "cluster-shutdown", DirectionModified, false, nil); err != nil {
+		t.Fatalf("rerun without force failed: %v", err)
+	}
+}
+
 func TestOneWayRejectsOn(t *testing.T) {
 	eng := New(oneWayConfig(), nil, t.TempDir(), "test", nil)
 	eng.SetTalosHandler(&recordingTalosHandler{up: map[string]bool{}})

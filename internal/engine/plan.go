@@ -231,6 +231,13 @@ func (e *Engine) expectedFor(switchID, workflowID string, step config.Step, hand
 	if e.state == nil {
 		return nil, false
 	}
+	// One-way workflows are actions, not two-position switches: a target that
+	// was powered back on after a shutdown is a normal reset, not drift.
+	if e.cfg != nil {
+		if wf := e.cfg.Workflows[workflowID]; wf != nil && wf.OneWay {
+			return nil, false
+		}
+	}
 	sk := stepKey(workflowID, step.ID)
 	if e.state.ActiveOp != nil {
 		if ss, ok := e.state.ActiveOp.StepStates[sk]; ok && ss.Phase == state.PhaseOK {
