@@ -14,6 +14,7 @@ import (
 	"github.com/rykhalskyi/killswitch/internal/actions"
 	"github.com/rykhalskyi/killswitch/internal/config"
 	"github.com/rykhalskyi/killswitch/internal/engine"
+	"github.com/rykhalskyi/killswitch/internal/progress"
 )
 
 // handleSwitch parses flags, initializes the engine, and runs an on/off transition.
@@ -197,15 +198,22 @@ func runSwitchTransition(ctx context.Context, eng *engine.Engine, switchID strin
 	}
 
 	fmt.Printf("\nExecuting %s %s...\n", switchID, dir)
-	progress := func(step int, total int, res config.Resource, status string, execErr error) {
-		if execErr != nil {
-			fmt.Printf("[%d/%d] %s ... FAILED: %v\n", step, total, res.Key(), execErr)
-		} else {
-			fmt.Printf("[%d/%d] %s ... OK\n", step, total, res.Key())
+	progressFn := func(ev progress.Event) {
+		switch ev.Kind {
+		case progress.KindStart:
+			fmt.Printf("[%d/%d] %s %s\n", ev.Step, ev.Total, ev.Action, ev.Resource.Key())
+		case progress.KindLog:
+			fmt.Printf("    %s\n", ev.Message)
+		case progress.KindResult:
+			if ev.Err != nil {
+				fmt.Printf("[%d/%d] %s ... FAILED: %v\n", ev.Step, ev.Total, ev.Resource.Key(), ev.Err)
+			} else {
+				fmt.Printf("[%d/%d] %s ... OK  %s\n", ev.Step, ev.Total, ev.Resource.Key(), ev.Message)
+			}
 		}
 	}
 
-	report, err := eng.ExecuteSwitch(ctx, switchID, dir, force, progress)
+	report, err := eng.ExecuteSwitch(ctx, switchID, dir, force, progressFn)
 	if err != nil {
 		if errors.Is(err, engine.ErrConflict) {
 			fmt.Fprintf(os.Stderr, "\nConflict error: %v\n", err)

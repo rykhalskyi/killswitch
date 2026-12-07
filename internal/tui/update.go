@@ -6,6 +6,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/rykhalskyi/killswitch/internal/engine"
+	"github.com/rykhalskyi/killswitch/internal/progress"
 )
 
 func (m Model) pendingTransition() (string, engine.Direction) {
@@ -81,14 +82,29 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case progressMsg:
-		m.execStep = msg.step
-		m.execTotal = msg.total
-		if msg.err != nil {
-			m.execFailed++
-			m.execProgress = fmt.Sprintf("[%d/%d] %s (FAILED: %v)", msg.step, msg.total, msg.res.Name, msg.err)
-		} else {
-			m.execOK++
-			m.execProgress = fmt.Sprintf("[%d/%d] %s (OK)", msg.step, msg.total, msg.res.Name)
+		ev := msg.ev
+		if ev.Total > 0 {
+			m.execTotal = ev.Total
+		}
+		if ev.Step > 0 {
+			m.execStep = ev.Step
+		}
+		switch ev.Kind {
+		case progress.KindStart:
+			m.execProgress = fmt.Sprintf("[%d/%d] %s", ev.Step, ev.Total, ev.Message)
+			m.appendExecLog("→ " + ev.Message)
+		case progress.KindLog:
+			m.appendExecLog("  " + ev.Message)
+		case progress.KindResult:
+			if ev.Err != nil {
+				m.execFailed++
+				m.execProgress = fmt.Sprintf("[%d/%d] %s (FAILED: %v)", ev.Step, ev.Total, ev.Resource.Name, ev.Err)
+				m.appendExecLog(fmt.Sprintf("✗ %s: %v", ev.Message, ev.Err))
+			} else {
+				m.execOK++
+				m.execProgress = fmt.Sprintf("[%d/%d] %s (OK)", ev.Step, ev.Total, ev.Resource.Name)
+				m.appendExecLog("✓ " + ev.Message)
+			}
 		}
 		return m, waitForProgress(m.msgChan)
 
@@ -100,6 +116,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.pendingForce = false
 		m.planning = false
 		m.execProgress = ""
+		m.execLog = nil
 		if msg.err != nil {
 			m.errorMessage = fmt.Sprintf("Execution error: %v", msg.err)
 			m.infoMessage = ""
@@ -358,4 +375,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	return m, nil
+}
+
+// execLogLimit bounds the rolling execution log so a chatty command cannot grow
+// memory without bound.
+const execLogLimit = 500
+
+func (m *Model) appendExecLog(line string) {
+	m.execLog = append(m.execLog, line)
+	if len(m.execLog) > execLogLimit {
+		m.execLog = m.execLog[len(m.execLog)-execLogLimit:]
+	}
 }

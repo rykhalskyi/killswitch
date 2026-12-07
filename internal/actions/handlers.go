@@ -9,6 +9,7 @@ import (
 
 	"github.com/rykhalskyi/killswitch/internal/config"
 	"github.com/rykhalskyi/killswitch/internal/flux"
+	"github.com/rykhalskyi/killswitch/internal/progress"
 )
 
 // ErrMissingOriginal indicates an ON transition without a recorded original.
@@ -113,10 +114,12 @@ func (h *FluxHandler) Apply(ctx context.Context, step config.Step, desired any) 
 	if !ok {
 		return nil, fmt.Errorf("flux desired value is not a bool")
 	}
+	progress.Logf(ctx, "patching %s suspend=%t", step.Target.Key(), v)
 	info, err := h.Client.PatchSuspend(ctx, step.Target.Kind, step.Target.Namespace, step.Target.Name, v)
 	if err != nil {
 		return nil, err
 	}
+	progress.Logf(ctx, "%s now suspended=%t", step.Target.Key(), info.Suspended)
 	return info.Suspended, nil
 }
 
@@ -206,10 +209,12 @@ func (h *ScaleHandler) Apply(ctx context.Context, step config.Step, desired any)
 	if !ok {
 		return nil, fmt.Errorf("scale desired value is not an int")
 	}
+	progress.Logf(ctx, "scaling %s to %d replicas", step.Target.Key(), v)
 	replicas, err := h.Client.Scale(ctx, step.Target.Kind, step.Target.Namespace, step.Target.Name, int32(v))
 	if err != nil {
 		return nil, err
 	}
+	progress.Logf(ctx, "%s now has %d replicas", step.Target.Key(), replicas)
 	return int(replicas), nil
 }
 
