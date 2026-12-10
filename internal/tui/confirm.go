@@ -74,13 +74,20 @@ func (m Model) renderProgress(bodyHeight int) string {
 	if action == "" {
 		action = "SWITCH"
 	}
-	if bodyHeight < 6 {
+	if bodyHeight < 10 {
 		return truncateText("Executing "+action+"...", m.width)
 	}
 
 	modalWidth := m.dialogWidth()
 	contentW := m.dialogContentWidth(modalWidth)
-	maxLines := bodyHeight - 4
+
+	// modalBox adds a rounded border (2 rows) and vertical padding (2 rows).
+	// Leave one row of breathing room on each side so the box never spans the
+	// whole body and its footer (the quit hint) stays on screen.
+	maxLines := bodyHeight - 6
+	if maxLines < 4 {
+		maxLines = 4
+	}
 
 	progress := m.execProgress
 	if progress == "" {
@@ -88,31 +95,38 @@ func (m Model) renderProgress(bodyHeight int) string {
 	}
 	counter := fmt.Sprintf("Step %d/%d  ·  ok %d  ·  failed %d", m.execStep, m.execTotal, m.execOK, m.execFailed)
 
-	lines := []string{
+	header := []string{
 		modalTitleStyle.Render(cell("EXECUTING "+action, contentW)),
 		"",
 		cell(progress, contentW),
 	}
+	footer := []string{
+		"",
+		cell(counter, contentW),
+		cell("[ctrl+c] quit", contentW),
+	}
 
-	// Reserve the trailing spacer, counter, and quit footer, then show as many
+	lines := header
+	// Reserve the leading blank line, header and footer, then show as many
 	// recent log lines as the body has room for.
-	available := maxLines - len(lines) - 3
-	if available > 0 && len(m.execLog) > 0 {
-		lines = append(lines, "")
-		start := len(m.execLog) - available
+	if room := maxLines - len(header) - len(footer) - 1; room > 0 && len(m.execLog) > 0 {
+		start := len(m.execLog) - room
 		if start < 0 {
 			start = 0
 		}
+		lines = append(lines, "")
 		for _, line := range m.execLog[start:] {
 			lines = append(lines, cell(line, contentW))
 		}
 	}
+	lines = append(lines, footer...)
 
-	lines = append(lines,
-		"",
-		cell(counter, contentW),
-		cell("[ctrl+c] quit", contentW),
-	)
+	// Keep the modal within the height budget at all costs, preserving the
+	// footer so the quit hint never gets cropped off the bottom.
+	if len(lines) > maxLines {
+		lines = lines[:maxLines]
+		lines[maxLines-1] = cell("[ctrl+c] quit", contentW)
+	}
 
 	return modalBox.Render(strings.Join(lines, "\n"))
 }

@@ -229,6 +229,32 @@ func TestProgressOverlayKeepsBackground(t *testing.T) {
 	checkDimensions(t, m, "progress overlay")
 }
 
+func TestProgressOverlayFooterStaysVisible(t *testing.T) {
+	sizes := [][2]int{{80, 24}, {100, 30}, {120, 40}, {60, 20}}
+	for _, size := range sizes {
+		w, h := size[0], size[1]
+		m := NewModel(nil)
+		m.width, m.height = w, h
+		m.status = sampleStatus(15)
+		m.executing = true
+		m.pendingAction = engine.ActionSuspend
+		m.execStep, m.execTotal, m.execOK = 12, 30, 12
+		m.execProgress = "[12/30] Node/control-plane-1 (OK)"
+		for i := 0; i < 50; i++ {
+			m.execLog = append(m.execLog, fmt.Sprintf("✓ step %02d completed", i))
+		}
+		// A single event carrying embedded newlines must be flattened so it
+		// cannot blow the dialog past the terminal height.
+		m.appendExecLog("multi\nline\r\noutput\there")
+
+		view := m.View()
+		if !strings.Contains(view, "[ctrl+c] quit") {
+			t.Fatalf("%dx%d: progress dialog footer was cropped:\n%s", w, h, view)
+		}
+		checkDimensions(t, m, fmt.Sprintf("progress footer %dx%d", w, h))
+	}
+}
+
 func TestToggleShowsPlanDialogImmediately(t *testing.T) {
 	m := NewModel(nil)
 	m.width, m.height = 100, 30
