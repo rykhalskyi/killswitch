@@ -5,8 +5,8 @@ import (
 	"fmt"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/rykhalskyi/killswitch/internal/config"
 	"github.com/rykhalskyi/killswitch/internal/engine"
+	"github.com/rykhalskyi/killswitch/internal/progress"
 )
 
 type viewMode int
@@ -72,11 +72,7 @@ type historyLogMsg struct {
 }
 
 type progressMsg struct {
-	step   int
-	total  int
-	res    config.Resource
-	status string
-	err    error
+	ev progress.Event
 }
 
 type Model struct {
@@ -121,6 +117,7 @@ type Model struct {
 	planDir       engine.Direction
 	executing     bool
 	execProgress  string
+	execLog       []string
 	execStep      int
 	execTotal     int
 	execOK        int
@@ -276,20 +273,30 @@ func waitForProgress(ch <-chan tea.Msg) tea.Cmd {
 }
 
 func (m *Model) startExecution(switchID string, dir engine.Direction, force bool) tea.Cmd {
-	ch := make(chan tea.Msg, 64)
+	ch := make(chan tea.Msg, 256)
 	m.executing = true
 	m.msgChan = ch
 	m.execStep = 0
 	m.execTotal = 0
 	m.execOK = 0
 	m.execFailed = 0
+	m.execLog = nil
 	m.execProgress = fmt.Sprintf("Starting %s %s...", switchID, dir)
 
 	go func() {
 		defer close(ch)
 		ctx := context.Background()
-		report, err := m.eng.ExecuteSwitch(ctx, switchID, dir, force, func(step int, total int, res config.Resource, status string, execErr error) {
-			ch <- progressMsg{step: step, total: total, res: res, status: status, err: execErr}
+		report, err := m.eng.ExecuteSwitch(ctx, switchID, dir, force, func(ev progress.Event) {
+			if ev.Kind == progress.KindLog {
+				// Never block a transition on a flood of output lines; drop
+				// them if the UI cannot keep up.
+				select {
+				case ch <- progressMsg{ev: ev}:
+				default:
+				}
+				return
+			}
+			ch <- progressMsg{ev: ev}
 		})
 		ch <- execDoneMsg{report: report, err: err}
 	}()

@@ -80,6 +80,7 @@ func (m Model) renderProgress(bodyHeight int) string {
 
 	modalWidth := m.dialogWidth()
 	contentW := m.dialogContentWidth(modalWidth)
+	maxLines := bodyHeight - 4
 
 	progress := m.execProgress
 	if progress == "" {
@@ -91,10 +92,27 @@ func (m Model) renderProgress(bodyHeight int) string {
 		modalTitleStyle.Render(cell("EXECUTING "+action, contentW)),
 		"",
 		cell(progress, contentW),
-		cell(counter, contentW),
-		"",
-		cell("[ctrl+c] quit", contentW),
 	}
+
+	// Reserve the trailing spacer, counter, and quit footer, then show as many
+	// recent log lines as the body has room for.
+	available := maxLines - len(lines) - 3
+	if available > 0 && len(m.execLog) > 0 {
+		lines = append(lines, "")
+		start := len(m.execLog) - available
+		if start < 0 {
+			start = 0
+		}
+		for _, line := range m.execLog[start:] {
+			lines = append(lines, cell(line, contentW))
+		}
+	}
+
+	lines = append(lines,
+		"",
+		cell(counter, contentW),
+		cell("[ctrl+c] quit", contentW),
+	)
 
 	return modalBox.Render(strings.Join(lines, "\n"))
 }

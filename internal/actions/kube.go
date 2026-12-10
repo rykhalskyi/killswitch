@@ -12,6 +12,7 @@ import (
 	"k8s.io/client-go/dynamic"
 
 	"github.com/rykhalskyi/killswitch/internal/config"
+	"github.com/rykhalskyi/killswitch/internal/progress"
 )
 
 var (
@@ -190,7 +191,13 @@ func (h *CronJobSuspendHandler) Apply(ctx context.Context, step config.Step, des
 	if !ok {
 		return nil, fmt.Errorf("cronjob desired value is not a bool")
 	}
-	return h.Client.PatchSuspend(ctx, step.Target.Namespace, step.Target.Name, v)
+	progress.Logf(ctx, "patching %s suspend=%t", step.Target.Key(), v)
+	suspended, err := h.Client.PatchSuspend(ctx, step.Target.Namespace, step.Target.Name, v)
+	if err != nil {
+		return nil, err
+	}
+	progress.Logf(ctx, "%s now suspended=%t", step.Target.Key(), suspended)
+	return suspended, nil
 }
 
 func (h *CronJobSuspendHandler) Restore(ctx context.Context, step config.Step, original any) (any, error) {

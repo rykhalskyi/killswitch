@@ -9,6 +9,7 @@ import (
 	"github.com/rykhalskyi/killswitch/internal/actions"
 	"github.com/rykhalskyi/killswitch/internal/config"
 	"github.com/rykhalskyi/killswitch/internal/journal"
+	"github.com/rykhalskyi/killswitch/internal/progress"
 )
 
 // ExecuteSwitch runs a switch transition with journaling, verification, and
@@ -102,9 +103,36 @@ func (e *Engine) ExecuteSwitch(ctx context.Context, switchID string, dir Directi
 		if err != nil {
 			return nil, err
 		}
+		emitStep := func(ev progress.Event) {
+			if ev.Step == 0 {
+				ev.Step = i + 1
+			}
+			if ev.Total == 0 {
+				ev.Total = len(plan.Items)
+			}
+			if ev.Switch == "" {
+				ev.Switch = item.Switch
+			}
+			if ev.Action == "" {
+				ev.Action = item.Action
+			}
+			if ev.Resource.Kind == "" && ev.Resource.Name == "" {
+				ev.Resource = item.Resource
+			}
+			if onProgress != nil {
+				onProgress(ev)
+			}
+		}
+		stepCtx := progress.WithSink(ctx, emitStep)
+		emitStep(progress.Event{
+			Kind:    progress.KindStart,
+			Status:  "running",
+			Message: fmt.Sprintf("%s %s", item.Action, item.Resource.Key()),
+		})
+
 		original := item.OriginalValue
 		if item.Direction == DirectionModified && original == nil {
-			original, err = handler.Capture(ctx, stepFromItem(item))
+			original, err = handler.Capture(stepCtx, stepFromItem(item))
 			if err != nil {
 				failedCount++
 				report.Results = append(report.Results, ResourceExecutionResult{
@@ -155,9 +183,9 @@ func (e *Engine) ExecuteSwitch(ctx context.Context, switchID string, dir Directi
 		useRestore := item.Direction == DirectionDefault && item.OriginalValue != nil &&
 			handler.Equal(item.DesiredValue, item.OriginalValue)
 		if useRestore {
-			observed, applyErr = handler.Restore(ctx, stepFromItem(item), item.OriginalValue)
+			observed, applyErr = handler.Restore(stepCtx, stepFromItem(item), item.OriginalValue)
 		} else {
-			observed, applyErr = handler.Apply(ctx, stepFromItem(item), item.DesiredValue)
+			observed, applyErr = handler.Apply(stepCtx, stepFromItem(item), item.DesiredValue)
 		}
 		durationMs := time.Since(start).Milliseconds()
 
@@ -190,7 +218,7 @@ func (e *Engine) ExecuteSwitch(ctx context.Context, switchID string, dir Directi
 		}
 
 		if applyErr == nil {
-			verified, exists, verifyErr := handler.Observe(ctx, stepFromItem(item))
+			verified, exists, verifyErr := handler.Observe(stepCtx, stepFromItem(item))
 			if verifyErr != nil {
 				applyErr = fmt.Errorf("verifying %s: %w", item.Resource.Key(), verifyErr)
 			} else if !exists {
@@ -224,13 +252,17 @@ func (e *Engine) ExecuteSwitch(ctx context.Context, switchID string, dir Directi
 
 		report.Results = append(report.Results, resResult)
 
-		if onProgress != nil {
-			stepStatus := "ok"
-			if resResult.Err != nil {
-				stepStatus = "error"
-			}
-			onProgress(i+1, len(plan.Items), item.Resource, stepStatus, resResult.Err)
+		stepStatus := "ok"
+		if resResult.Err != nil {
+			stepStatus = "error"
 		}
+		emitStep(progress.Event{
+			Kind:   progress.KindResult,
+			Status: stepStatus,
+			Message: fmt.Sprintf("%s → %s (%dms)",
+				formatValue(item.ObservedValue), formatValue(resResult.ObservedValue), durationMs),
+			Err: resResult.Err,
+		})
 
 		if applyErr != nil {
 			if !item.ContinueOnError {
@@ -310,6 +342,14 @@ func stepFromItem(item PlanItem) config.Step {
 		Target:  item.Resource,
 		Timeout: item.Timeout,
 	}
+}
+
+// formatValue renders a progress value for humans, using "-" for nil.
+func formatValue(v any) string {
+	if v == nil {
+		return "-"
+	}
+	return fmt.Sprintf("%v", v)
 }
 
 func (e *Engine) fillResultLegacy(ctx context.Context, res *ResourceExecutionResult, item PlanItem, observed any) {

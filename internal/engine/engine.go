@@ -11,6 +11,7 @@ import (
 	"github.com/rykhalskyi/killswitch/internal/config"
 	"github.com/rykhalskyi/killswitch/internal/flux"
 	"github.com/rykhalskyi/killswitch/internal/journal"
+	"github.com/rykhalskyi/killswitch/internal/progress"
 	"github.com/rykhalskyi/killswitch/internal/state"
 )
 
@@ -224,5 +225,5 @@ func (e *Engine) Execute(ctx context.Context, action Action, force bool, onProgr
 	return e.ExecuteSwitch(ctx, e.FluxSwitchID(), dir, force, onProgress)
 }
 
-// ProgressFunc is called on each step execution step.
-type ProgressFunc func(step int, total int, res config.Resource, status string, err error)
+// ProgressFunc receives streaming progress events from an execution.
+type ProgressFunc = progress.Func

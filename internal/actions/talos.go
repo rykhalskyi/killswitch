@@ -1,15 +1,18 @@
 package actions
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os/exec"
 	"strings"
 	"time"
 
 	"github.com/rykhalskyi/killswitch/internal/config"
+	"github.com/rykhalskyi/killswitch/internal/progress"
 )
 
 // ErrIrreversible indicates an action that has no restore path.
@@ -92,6 +95,7 @@ func (c *TalosCLI) Shutdown(ctx context.Context, node string, timeout time.Durat
 		return fmt.Errorf("probing node %s before shutdown: %w", node, err)
 	}
 	if !up {
+		progress.Logf(ctx, "node %s already down; nothing to do", node)
 		return nil
 	}
 
@@ -99,30 +103,81 @@ func (c *TalosCLI) Shutdown(ctx context.Context, node string, timeout time.Durat
 	if command == "" {
 		command = "talosctl"
 	}
+	progress.Logf(ctx, "running: %s shutdown --nodes %s --endpoints %s", command, node, node)
+
 	cmdCtx, cancel := context.WithTimeout(ctx, DefaultShutdownCommandTimeout)
 	defer cancel()
 	// Target the node directly on both endpoints and nodes so a talosconfig
 	// endpoint that has already been powered off does not block later steps.
-	out, cmdErr := exec.CommandContext(cmdCtx, command, "shutdown", "--nodes", node, "--endpoints", node).CombinedOutput()
+	// Stream stdout and stderr through the progress sink while also keeping the
+	// combined output for error reporting.
+	var combined strings.Builder
+	stream := newLineWriter(ctx)
+	out := io.MultiWriter(&combined, stream)
+	cmd := exec.CommandContext(cmdCtx, command, "shutdown", "--nodes", node, "--endpoints", node)
+	cmd.Stdout = out
+	cmd.Stderr = out
+	cmdErr := cmd.Run()
+	stream.flush()
+	output := strings.TrimSpace(combined.String())
 	if cmdErr != nil {
 		// The connection commonly drops while the node powers off, especially
 		// when this node is also the talosctl endpoint (normally the last,
 		// control-plane node). Treat a node that has gone away as success.
 		up, probeErr := c.NodeUp(ctx, node)
 		if probeErr != nil {
-			return fmt.Errorf("talosctl shutdown --nodes %s: %w (probe: %v): %s", node, cmdErr, probeErr, strings.TrimSpace(string(out)))
+			return fmt.Errorf("talosctl shutdown --nodes %s: %w (probe: %v): %s", node, cmdErr, probeErr, output)
 		}
 		if !up {
+			progress.Logf(ctx, "node %s went down while talosctl was disconnecting", node)
 			return nil
 		}
 		// It is still reachable, which is expected while it is powering off.
 		// Keep waiting for the node to disappear before failing the step.
 		if waitErr := c.waitDown(ctx, node, timeout); waitErr != nil {
-			return fmt.Errorf("talosctl shutdown --nodes %s: %w (wait: %v): %s", node, cmdErr, waitErr, strings.TrimSpace(string(out)))
+			return fmt.Errorf("talosctl shutdown --nodes %s: %w (wait: %v): %s", node, cmdErr, waitErr, output)
 		}
 		return nil
 	}
 	return c.waitDown(ctx, node, timeout)
+}
+
+// lineWriter emits complete output lines to the progress sink as they arrive,
+// so long-running commands such as talosctl report what they are doing without
+// waiting for the process to exit.
+type lineWriter struct {
+	ctx context.Context
+	buf []byte
+}
+
+func newLineWriter(ctx context.Context) *lineWriter {
+	return &lineWriter{ctx: ctx}
+}
+
+func (w *lineWriter) Write(p []byte) (int, error) {
+	w.buf = append(w.buf, p...)
+	for {
+		i := bytes.IndexByte(w.buf, '\n')
+		if i < 0 {
+			break
+		}
+		w.emit(w.buf[:i])
+		w.buf = w.buf[i+1:]
+	}
+	return len(p), nil
+}
+
+func (w *lineWriter) emit(line []byte) {
+	text := strings.TrimRight(string(line), "\r")
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	progress.Logf(w.ctx, "%s", text)
+}
+
+func (w *lineWriter) flush() {
+	w.emit(w.buf)
+	w.buf = nil
 }
 
 func (c *TalosCLI) waitDown(ctx context.Context, node string, timeout time.Duration) error {
@@ -140,6 +195,9 @@ func (c *TalosCLI) waitDown(ctx context.Context, node string, timeout time.Durat
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	progress.Logf(ctx, "waiting for node %s to power off (timeout %s)", node, timeout)
+	start := time.Now()
+	lastLog := start
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -148,7 +206,12 @@ func (c *TalosCLI) waitDown(ctx context.Context, node string, timeout time.Durat
 			return fmt.Errorf("waiting for node %s to shut down: %w", node, err)
 		}
 		if !up {
+			progress.Logf(ctx, "node %s is down after %s", node, time.Since(start).Round(time.Second))
 			return nil
+		}
+		if time.Since(lastLog) >= 15*time.Second {
+			progress.Logf(ctx, "node %s still reachable after %s", node, time.Since(start).Round(time.Second))
+			lastLog = time.Now()
 		}
 		select {
 		case <-waitCtx.Done():
