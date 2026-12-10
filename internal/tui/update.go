@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -381,7 +382,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // memory without bound.
 const execLogLimit = 500
 
+// execLogReplacer flattens control whitespace so a command that emits carriage
+// returns or embedded newlines cannot inflate the progress dialog's height.
+var execLogReplacer = strings.NewReplacer(
+	"\r\n", " ",
+	"\r", " ",
+	"\n", " ",
+	"\t", " ",
+)
+
 func (m *Model) appendExecLog(line string) {
+	line = execLogReplacer.Replace(line)
+	if strings.TrimSpace(line) == "" {
+		return
+	}
 	m.execLog = append(m.execLog, line)
 	if len(m.execLog) > execLogLimit {
 		m.execLog = m.execLog[len(m.execLog)-execLogLimit:]
